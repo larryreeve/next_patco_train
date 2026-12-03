@@ -63,6 +63,19 @@ struct PresentationControllersCheck {
         XCTAssertTrue(controller.walkingTimeEstimate?.routeDistanceMeters == 1000)
         XCTAssertTrue(controller.driveTimeEstimate?.routeDistanceMeters == nil)
 
+        let requestsBeforeLocationGap = requests
+        context.location = nil
+        await controller.refreshDriveTimeEstimate(origin: origin, force: false, context: { context })
+        await controller.refreshWalkingTimeEstimate(origin: origin, force: false, context: { context })
+        XCTAssertNil(controller.driveTimeEstimate)
+        XCTAssertNil(controller.walkingTimeEstimate)
+        XCTAssertNotNil(cache.estimate(mode: .driving, origin: origin, currentLocation: location, now: now))
+        XCTAssertNotNil(cache.estimate(mode: .walking, origin: origin, currentLocation: location, now: now))
+        context.location = location
+        await controller.refreshDriveTimeEstimate(origin: origin, force: false, context: { context })
+        await controller.refreshWalkingTimeEstimate(origin: origin, force: false, context: { context })
+        XCTAssertEqual(requests, requestsBeforeLocationGap, "Startup location gaps must not discard reusable Maps estimates")
+
         for change in 0..<4 {
             context.routeRevision = 10
             context.location = location
@@ -78,7 +91,8 @@ struct PresentationControllersCheck {
                 return .init(expectedTravelTime: 600, distance: 1000)
             })
             await obsolete.refreshDriveTimeEstimate(origin: origin, force: true, context: { context })
-            XCTAssertTrue(obsolete.driveTimeEstimate == nil, "Obsolete response must not publish")
+            XCTAssertTrue(obsolete.driveTimeEstimate?.minutes == 3,
+                          "Obsolete response must not replace the previously cached estimate")
         }
 
         context.routeRevision = 10
@@ -88,12 +102,13 @@ struct PresentationControllersCheck {
         enum NetworkFailure: Error { case offline }
         let failed = TravelEstimateController(now: { now }, cache: cache, calculate: { _ in
             // A competing widget response must survive this older request's failure.
-            cache.save(mode: .driving, origin: origin, currentLocation: location, minutes: 7,
+            await cache.save(mode: .driving, origin: origin, currentLocation: location, minutes: 7,
                        fetchedAt: now.addingTimeInterval(1), requestStartedAt: now.addingTimeInterval(1))
             throw NetworkFailure.offline
         })
         await failed.refreshDriveTimeEstimate(origin: origin, force: true, context: { context })
-        XCTAssertTrue(failed.driveTimeEstimate == nil && !failed.drivingEstimateInFlight)
+        XCTAssertTrue(failed.driveTimeEstimate?.minutes == 3 && !failed.drivingEstimateInFlight,
+                      "A transient failure must retain the valid estimate loaded before the request")
         XCTAssertTrue(cache.estimate(mode: .driving, origin: origin, currentLocation: location,
                                    now: now.addingTimeInterval(2))?.minutes == 7)
 

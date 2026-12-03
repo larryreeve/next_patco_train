@@ -66,14 +66,20 @@ struct LockScreenRouteSyncCheck {
                      "One consolidated reload must update both Home and Lock Screen widgets")
         let provider = widget.components(separatedBy: "private struct PATCOLockScreenProvider")[1]
             .components(separatedBy: "private struct PATCOLockScreenView")[0]
-        XCTAssertTrue(provider.range(of: "if SharedTripState.current() != nil")!.lowerBound
-            < provider.range(of: "Task { @MainActor in")!.lowerBound,
+        let cachedRoutePath = try XCTUnwrap(provider.range(of: "if SharedTripState.current() != nil"))
+        let asyncRefresh = try XCTUnwrap(provider.range(of: "Task {"))
+        XCTAssertTrue(cachedRoutePath.lowerBound < asyncRefresh.lowerBound,
                      "Route synchronization must bypass the async GPS request")
+        XCTAssertTrue(provider.contains("SharedStorageExecutor.enqueue { buildTimeline(completion: callback.call) }"))
+        XCTAssertTrue(provider.contains("SharedStorageExecutor.enqueue { buildSnapshot(completion: callback.call) }"))
+        XCTAssertFalse(provider.contains("Task { @MainActor in"), "Storage preparation must not inherit the main actor")
         XCTAssertTrue(provider.contains("$0.revision != SharedDiagnosticState.snapshot(for: .lockScreen)?.revision"))
         XCTAssertTrue(provider.contains("callback.call(makeCurrentTimeline("))
         XCTAssertTrue(provider.contains("await NextPATCOTrainWidgetProvider().specialSchedulesForDepartureWindow(from: Date())"),
                      "Lock Screen-only installations must fetch special schedules")
         XCTAssertTrue(provider.contains("timeline.entries.first?.routeRevision != SharedRouteCoordinator.current()?.revision"))
+        XCTAssertTrue(provider.contains("let routeRevision = shared?.routeRevision ?? startingRevision"),
+                     "Lock Screen must not relabel an old result after a double reversal")
         XCTAssertTrue(provider.contains("Timeline(entries: [neutral]"), "Rapid route churn must not publish wrong-route departures")
         let refresh = widget.components(separatedBy: "struct RefreshPATCOLockScreenWidgetIntent")[1]
             .components(separatedBy: "struct ReversePATCOWidgetRouteIntent")[0]

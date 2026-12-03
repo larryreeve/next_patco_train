@@ -11,11 +11,14 @@ let package = Package(
             path: "NextPATCOTrain",
             exclude: [
                 "AlertViews.swift",
+                "BluetoothSurveyView.swift",
+                "BluetoothStationObserver.swift",
                 "Assets.xcassets",
                 "ContentView.swift",
                 "DepartureDetailView.swift",
                 "DepartureListView.swift",
                 "FarePresentation.swift",
+                "FeedbackView.swift",
                 "HomeAlertsView.swift",
                 "HomeDeparturesHeader.swift",
                 "HomeDeparturesSection.swift",
@@ -29,6 +32,7 @@ let package = Package(
                 "HomeStationPanel.swift",
                 "Info.plist",
                 "InformationViews.swift",
+                "LastTrainHomeView.swift",
                 "NextPATCOTrain.entitlements",
                 "NextPATCOTrainApp.swift",
                 "PATCOAppIntents.swift",
@@ -41,7 +45,8 @@ let package = Package(
                 "TripJourneySummary.swift",
                 "TripRouteMap.swift",
                 "TripStopTimeline.swift",
-                "TripTrackingController.swift"
+                "TripTrackingController.swift",
+                "PATCOLiveActivityStarter.swift"
             ],
             sources: [
                 "PATCOModels.swift",
@@ -52,6 +57,7 @@ let package = Package(
                 "Reachability.swift",
                 "PATCOColors.swift",
                 "TripDetailPresentation.swift",
+                "TripProgressStore.swift",
                 "JourneyLocationController.swift",
                 "PATCOGTFSUpdateService.swift",
                 "RoutePreferences.swift",
@@ -68,7 +74,7 @@ let package = Package(
             name: "AppRegressionTests",
             dependencies: ["PATCOLogic"],
             path: "Tests",
-            exclude: ["UI", "Fixtures", "README.md", "run-checks.sh", "run-ui-checks.sh",
+            exclude: ["UI", "Fixtures", "release", "RELEASE_TESTING.md", "README.md", "run-checks.sh", "run-ui-checks.sh",
                       "Support/ProcessCheckMain.swift"]
         )
     ]

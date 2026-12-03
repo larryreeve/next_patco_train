@@ -60,16 +60,17 @@ struct WidgetTimelineCheck {
         XCTAssertTrue(widgetSource.contains("guard WidgetReachabilitySettings.isEnabled else { return false }"))
         XCTAssertTrue(widgetSource.contains("guard WidgetReachabilitySettings.isEnabled else { return .result() }"))
         XCTAssertTrue(widgetSource.contains(".disabled(!WidgetReachabilitySettings.isEnabled)"))
-        XCTAssertTrue(widgetSource.contains("if !WidgetReachabilitySettings.isEnabled {\n            EmptyView()"),
+        XCTAssertTrue(widgetSource.contains("if !reachabilityEnabled {\n            EmptyView()"),
                      "Schedule-only widgets must not prompt users to refresh reachability")
         XCTAssertTrue(widgetSource.contains("if let originId, let mode = displayedMode"))
         XCTAssertTrue(widgetSource.contains("mode ?? .driving"),
                      "Disabled reachability must retain a visible travel-mode control")
-        XCTAssertTrue(widgetSource.contains("WidgetReachabilitySettings.isEnabled && entry.locationFreshness == .fresh"))
+        XCTAssertTrue(widgetSource.contains("reachabilityEnabled && entry.locationFreshness == .fresh"))
         let infoSource = try! String(contentsOfFile: "NextPATCOTrain/InformationViews.swift", encoding: .utf8)
         XCTAssertTrue(infoSource.contains("private var widgetReachabilityEnabled = true"))
-        XCTAssertTrue(infoSource.contains(".foregroundStyle(Color.patcoCharcoal)\n        .preferredColorScheme(.light)"),
-                     "The light Information sheet must not inherit white dark-mode controls")
+        XCTAssertTrue(infoSource.contains(".foregroundStyle(Color.patcoSurfaceText)"))
+        XCTAssertFalse(infoSource.contains(".preferredColorScheme(.light)"),
+                     "Information must follow the device appearance with adaptive text and surfaces")
         XCTAssertTrue(infoSource.contains("Toggle(\"Widget reachability\", isOn: $widgetReachabilityEnabled)"))
         let diagnosticsParts = infoSource.components(separatedBy: "private struct WidgetDiagnosticsView: View {")
         XCTAssertTrue(!diagnosticsParts[0].contains("widgetReachabilityEnabled"),
@@ -78,11 +79,11 @@ struct WidgetTimelineCheck {
         XCTAssertTrue(diagnosticsParts[1].contains("if !isArrivalLog {\n                Section {\n                    Toggle(\"Widget reachability\""),
                      "Widget settings belong only in Widget Diagnostics, not Arrival Diagnostics")
         XCTAssertTrue(diagnosticsParts[1].contains(".onChange(of: widgetReachabilityEnabled)"))
-        XCTAssertTrue(widgetSource.contains("\"Arrives at \\(arrivalTimeText(for: departure))\""))
+        XCTAssertTrue(widgetSource.contains("\"Arrives at \\(arrivalText)\""))
         XCTAssertTrue(!widgetSource.contains("Text(\"Leave by\")"))
         XCTAssertTrue(!widgetSource.contains("Text(departure.id == recommendedID ? \"Recommended\""))
         XCTAssertTrue(widgetSource.contains(".accessibilityLabel(spokenDescription)"))
-        XCTAssertTrue(widgetSource.contains("Text(\"Arrives at \\(arrivalTimeText(for: departure))\")"))
+        XCTAssertTrue(widgetSource.contains("Text(\"Arrives at \\(arrivalText)\")"))
         XCTAssertTrue(!widgetSource.contains("\"Arrives \\(arrivalTimeText(for: departure))\""))
         XCTAssertTrue(widgetSource.contains("minHeight: 27"))
         XCTAssertTrue(widgetSource.contains(".overlay(alignment: .leading)"))
@@ -112,14 +113,16 @@ struct WidgetTimelineCheck {
         let estimates = try! String(contentsOfFile: "NextPATCOTrain/TravelEstimateController.swift", encoding: .utf8)
         XCTAssertTrue(estimates.contains("!Task.isCancelled, !walkingEstimateInFlight"))
         XCTAssertTrue(estimates.contains("!Task.isCancelled, !drivingEstimateInFlight"))
-        XCTAssertTrue(estimates.contains("if !force, let cached = cache.estimate(mode: .driving"))
+        XCTAssertTrue(estimates.contains("if let cached = cache.estimate(mode: .driving"),
+                      "Reuse valid driving guidance while forced or automatic refreshes run")
         XCTAssertTrue(!appSource.contains("lastReachabilityLocationUpdate = now\n        driveTimeEstimate = nil"))
-        XCTAssertTrue(widgetSource.contains("let shared = WidgetRefreshState.recentActionTrip\n            ?? updateSharedTrip(store: store, location: location, reloadWidgets: false)"))
+        XCTAssertTrue(widgetSource.contains("let candidate = interactive\n            ?? updateSharedTrip(store: store, location: location, reloadWidgets: false)"))
+        XCTAssertTrue(widgetSource.contains("candidate?.specialScheduleRevision == scheduleRevision"))
         let reversal = widgetSource.components(separatedBy: "struct ReversePATCOWidgetRouteIntent")[1]
             .components(separatedBy: "struct TogglePATCOReachabilityModeIntent")[0]
         XCTAssertTrue(reversal.components(separatedBy: "PATCOScheduleStore()").count == 2,
                      "Reversal must reuse one schedule store in the intent")
-        XCTAssertTrue(reversal.contains("reloadWidgets: false"))
+        XCTAssertTrue(reversal.contains("location: nil, locationAllowed: false, reuseLoadedStore: true"))
         XCTAssertTrue(reversal.contains("previous.revision == expectedRevision"),
                      "Duplicate actions from the same displayed entry must not reverse twice")
         XCTAssertTrue(reversal.components(separatedBy: "WidgetCenter.shared.").count == 2,
@@ -129,7 +132,8 @@ struct WidgetTimelineCheck {
                      < completion.range(of: "WidgetCenter.shared.reloadAllTimelines()")!.lowerBound,
                      "Clear the busy state before requesting the final reload")
         let lockTimeline = widgetSource.components(separatedBy: "private struct PATCOLockScreenProvider")[1]
-        XCTAssertTrue(lockTimeline.contains("let shared = WidgetRefreshState.recentActionTrip\n            ?? NextPATCOTrainWidgetProvider().updateSharedTrip"))
+        XCTAssertTrue(lockTimeline.contains("let candidate = WidgetRefreshState.recentActionTrip\n            ?? NextPATCOTrainWidgetProvider().updateSharedTrip"))
+        XCTAssertTrue(lockTimeline.contains("candidate?.specialScheduleRevision == scheduleRevision"))
         XCTAssertTrue(!lockTimeline.contains("await WidgetLocationProvider.currentLocation()"),
                      "Routine Lock Screen refreshes must not wake GPS")
         XCTAssertTrue(!appSource.contains("lastDeparturesUpdatedAt"))
@@ -310,18 +314,18 @@ struct WidgetTimelineCheck {
         XCTAssertTrue(WidgetTimelinePolicy.entryDates(now: now, departures: []).last == now.addingTimeInterval(24 * 3600))
         for age in [0.0, 120, 179, 180] {
             XCTAssertTrue(WidgetTimelinePolicy.nextRefresh(now: now, hasService: true, hasGuidance: true,
-                locationTimestamp: now.addingTimeInterval(-age)).date == now.addingTimeInterval(max(60, 181 - age)))
+                locationTimestamp: now.addingTimeInterval(-age)).date == now.addingTimeInterval(900))
         }
-        XCTAssertTrue(WidgetTimelinePolicy.nextRefresh(now: now, hasService: true, hasGuidance: false, locationTimestamp: now).date == now.addingTimeInterval(300))
-        XCTAssertTrue(WidgetTimelinePolicy.nextRefresh(now: now, hasService: true, hasGuidance: false, locationTimestamp: nil).date == now.addingTimeInterval(300))
+        XCTAssertTrue(WidgetTimelinePolicy.nextRefresh(now: now, hasService: true, hasGuidance: false, locationTimestamp: now).date == now.addingTimeInterval(900))
+        XCTAssertTrue(WidgetTimelinePolicy.nextRefresh(now: now, hasService: true, hasGuidance: false, locationTimestamp: nil).date == now.addingTimeInterval(900))
         XCTAssertTrue(WidgetTimelinePolicy.nextRefresh(now: now, hasService: true, hasGuidance: true,
-            locationTimestamp: now, estimateTimestamp: now.addingTimeInterval(-240)).date == now.addingTimeInterval(60))
+            locationTimestamp: now, estimateTimestamp: now.addingTimeInterval(-240)).date == now.addingTimeInterval(900))
         XCTAssertTrue(WidgetTimelinePolicy.nextRefresh(now: now, hasService: true, hasGuidance: true,
-            locationTimestamp: now.addingTimeInterval(-181)).date == now.addingTimeInterval(300))
+            locationTimestamp: now.addingTimeInterval(-181)).date == now.addingTimeInterval(900))
         XCTAssertTrue(WidgetTimelinePolicy.nextRefresh(now: now, hasService: true, hasGuidance: false,
-            locationTimestamp: now, reachabilityEnabled: false).date == now.addingTimeInterval(900))
+            locationTimestamp: now, reachabilityEnabled: false).date == now.addingTimeInterval(1800))
         XCTAssertTrue(widgetSource.contains("Home Screen reachability prepared"))
-        XCTAssertTrue(widgetSource.contains("widgetStatusLine\n                        .frame(maxWidth: .infinity, alignment: .center)\n                        .multilineTextAlignment(.center)"),
+        XCTAssertTrue(widgetSource.contains("widgetStatusLine\n                        .contentTransition(.identity)\n                        .animation(nil, value: entry.refreshedAt)\n                        .frame(maxWidth: .infinity, alignment: .center)\n                        .multilineTextAlignment(.center)"),
                      "The refresh message must be centered across the widget")
         XCTAssertTrue(widgetSource.contains("Widget Maps estimate saved"))
         XCTAssertTrue(WidgetTimelinePolicy.nextRefresh(now: now, hasService: false, hasGuidance: false, locationTimestamp: nil).date == now.addingTimeInterval(1800))

@@ -124,7 +124,8 @@ struct RouteTransitionCheck {
             now: now.addingTimeInterval(124), directory: root)!
         XCTAssertTrue(staleExpiry.revision == newer.revision && staleExpiry.originId == newer.originId)
         let source = try SourceInspection.home()
-        XCTAssertTrue(source.components(separatedBy: "clearExpiredStationSelection()").count >= 5,
+        XCTAssertTrue(source.replacingOccurrences(of: "clearExpiredStationSelectionNow()",
+            with: "clearExpiredStationSelection()").components(separatedBy: "clearExpiredStationSelection()").count >= 5,
             "Timer, missing-location and rejected-station paths must share temporary route cleanup")
         print("Route transition checks passed")
     }

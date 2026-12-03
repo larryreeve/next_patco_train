@@ -21,8 +21,28 @@ struct EarlierDeparturesCheck {
         XCTAssertTrue(count([nil, nil]) == 0)
 
         let now = Date(timeIntervalSince1970: 1_791_460_000)
+        let screenshotDates = [-1, 6, 14, 20, 28, 34].map { now.addingTimeInterval(Double($0 * 60)) }
+        let screenshotStatuses: [Bool?] = [nil, true, true, true, false, false]
+        func grouped(_ statuses: [Bool?], today: Bool = true, reliable: Bool = true) -> Int {
+            EarlierDeparturesPolicy.collapsibleCount(departureDates: screenshotDates,
+                unreachable: statuses, isViewingToday: today, hasReliableEstimate: reliable, now: now)
+        }
+        XCTAssertEqual(grouped(screenshotStatuses), 4,
+                       "The grace-period row must not block the three missed trains; tight stays visible")
+        XCTAssertEqual(grouped(screenshotStatuses, reliable: false), 1)
+        XCTAssertEqual(grouped(screenshotStatuses, today: false), 0)
+        XCTAssertEqual(grouped([nil, nil, true, true, false, false]), 1,
+                       "Unknown future guidance must remain visible")
+        XCTAssertEqual(grouped([nil, true, true, true, nil, nil]), 1,
+                       "Only past scheduled times collapse without a known makeable alternative")
+        XCTAssertEqual(grouped([nil, true, true, true, true, true]), 1)
+        XCTAssertEqual(grouped([nil, nil, nil, nil, nil, nil], reliable: false), 1)
+        XCTAssertEqual(EarlierDeparturesPolicy.collapsibleCount(
+            departureDates: [now.addingTimeInterval(-60)], unreachable: [nil],
+            isViewingToday: true, hasReliableEstimate: false, now: now), 0,
+            "The last recent train remains visible when no upcoming train exists")
         let cachedRows: [(date: Date, unreachable: Bool?)] = [
-            (now.addingTimeInterval(-1), nil),
+            (now.addingTimeInterval(-301), nil),
             (now.addingTimeInterval(9 * 60), true),
             (now.addingTimeInterval(19 * 60), true),
             (now.addingTimeInterval(29 * 60), false),
@@ -36,8 +56,12 @@ struct EarlierDeparturesCheck {
                      "A departed row with unknown guidance must not block the missed-train group")
         XCTAssertTrue(visibleRows[2].date == now.addingTimeInterval(29 * 60), "The tight train remains visible")
         XCTAssertTrue(EarlierDeparturesPolicy.shouldDisplay(departureDate: now, isViewingToday: true, now: now))
-        XCTAssertTrue(!EarlierDeparturesPolicy.shouldDisplay(departureDate: now, isViewingToday: true,
-                                                           now: now.addingTimeInterval(0.001)))
+        for elapsed in [0.001, 60, 299, 300] {
+            XCTAssertTrue(EarlierDeparturesPolicy.shouldDisplay(departureDate: now, isViewingToday: true,
+                                                               now: now.addingTimeInterval(elapsed)))
+        }
+        XCTAssertFalse(EarlierDeparturesPolicy.shouldDisplay(departureDate: now, isViewingToday: true,
+                                                            now: now.addingTimeInterval(300.001)))
         XCTAssertTrue(EarlierDeparturesPolicy.shouldDisplay(departureDate: now.addingTimeInterval(-86400),
                                                           isViewingToday: false, now: now))
         let app = try SourceInspection.home()
@@ -46,7 +70,8 @@ struct EarlierDeparturesCheck {
         XCTAssertTrue(rows.contains("let departures = model.reachability.visibleDepartures(at: now)"))
         XCTAssertTrue(rows.contains("hasReliableDepartureEstimate(at: now)"))
         XCTAssertTrue(rows.contains("departures.map { model.reachability.listCatchStatus(for: $0, at: now) }"))
-        XCTAssertTrue(rows.contains("ForEach(departures.indices"))
+        XCTAssertTrue(rows.contains("ForEach(Array(departures.enumerated()), id: \\.element.id)"),
+                      "Rows must keep departure identity when reachability or the schedule updates")
         let reliability = app.components(separatedBy: "func hasReliableDepartureEstimate")[1]
             .components(separatedBy: "private var laterDeparturesDivider")[0]
         XCTAssertTrue(reliability.range(of: "if let sharedTrip")!.lowerBound
@@ -62,9 +87,21 @@ struct EarlierDeparturesCheck {
         let store = PATCOScheduleStore(feed: try JSONDecoder().decode(PATCOFeed.self, from: data))
         let origin = store.stations.first { $0.name == "Ashland" }!
         let destination = store.stations.first { $0.name == "15/16th and Locust" }!
-        let start = PATCOClock.calendar.date(from: DateComponents(year: 2026, month: 10, day: 7))!
-        let base = store.departures(from: origin, to: destination, after: start, limit: 1).first!
-        let departures = [-1.0, 540, 1140, 1740, 2580].map { offset in
+        let start = try XCTUnwrap(PATCOClock.calendar.date(from: DateComponents(year: 2026, month: 11, day: 25)))
+        let base = try XCTUnwrap(store.departures(from: origin, to: destination, after: start, limit: 1).first)
+        for elapsed in [1.0, 180, 300, 301] {
+            let refreshTime = base.departureDate.addingTimeInterval(elapsed)
+            let refreshed = store.departures(from: origin, to: destination,
+                after: EarlierDeparturesPolicy.earliestDeparture(at: refreshTime), limit: nil)
+            XCTAssertEqual(refreshed.contains { $0.trip.id == base.trip.id && $0.departureDate == base.departureDate }, elapsed <= 300,
+                           "The grace window must survive a fresh schedule query")
+        }
+        let midnight = start.addingTimeInterval(60)
+        XCTAssertTrue(EarlierDeparturesPolicy.shouldDisplay(departureDate: start.addingTimeInterval(-60),
+                                                          isViewingToday: true, now: midnight),
+                      "Recent departures remain selectable across midnight")
+        XCTAssertTrue(app.contains("after: EarlierDeparturesPolicy.earliestDeparture(at: now)"))
+        let departures = [-301.0, 540, 1140, 1740, 2580].map { offset in
             Departure(trip: base.trip, origin: origin, destination: destination,
                 originTime: base.originTime, destinationTime: base.destinationTime, serviceDate: now,
                 departureDate: now.addingTimeInterval(offset), arrivalDate: now.addingTimeInterval(offset + 1440),

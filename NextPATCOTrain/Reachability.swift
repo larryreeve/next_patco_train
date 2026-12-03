@@ -9,10 +9,15 @@ struct TravelTimeEstimate {
     let fetchedAt: Date
     var routeDistanceMeters: Double? = nil
 
-    func isValid(for origin: Station, currentLocation: CLLocation, now: Date = Date()) -> Bool {
-        originId == origin.id
-            && (0..<5 * 60).contains(now.timeIntervalSince(fetchedAt))
-            && sourceLocation.distance(from: currentLocation) < 50
+    var sharedEstimate: SharedTravelTimeEstimateCache.Estimate {
+        .init(originId: originId, sourceLatitude: sourceLocation.coordinate.latitude,
+              sourceLongitude: sourceLocation.coordinate.longitude, minutes: minutes,
+              fetchedAt: fetchedAt, routeDistanceMeters: routeDistanceMeters)
+    }
+
+    func isValid(for origin: Station, currentLocation: CLLocation,
+                 mode: SharedTravelTimeEstimateCache.Mode = .walking, now: Date = Date()) -> Bool {
+        sharedEstimate.isValid(for: origin, currentLocation: currentLocation, mode: mode, now: now)
     }
 }
 

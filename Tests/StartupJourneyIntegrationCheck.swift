@@ -28,7 +28,7 @@ struct StartupJourneyIntegrationCheck {
         var scheduleFinished = false
         var release: CheckedContinuation<Void, Never>?
         let refresh = Task { @MainActor in
-            await coordinator.refresh(requestLocation: { provider.requestLocation() }, specialSchedules: {
+            await coordinator.refresh(requestLocation: { provider.requestLocation(force: false) }, specialSchedules: {
                 await withCheckedContinuation { continuation in
                     release = continuation
                     scheduleStarted = true
@@ -41,6 +41,9 @@ struct StartupJourneyIntegrationCheck {
             await Task.yield()
         }
         XCTAssertTrue(scheduleStarted && !scheduleFinished)
+        provider.refreshForForeground()
+        XCTAssertEqual(env.manager.requests, 1, "Appearance, scene activation, and data refresh must share the startup request")
+        XCTAssertEqual(env.manager.starts, 1, "A blocked network refresh must not restart continuous location updates")
         env.manager.send([env.fix()])
         XCTAssertTrue(provider.currentLocation?.timestamp == env.now)
         provider.beginJourneyTracking()

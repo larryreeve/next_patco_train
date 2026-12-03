@@ -4,6 +4,9 @@ import UIKit
 /// Route editing is presentation-only; the parent commits route changes.
 struct HomeRouteHeader<LocationControl: View>: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    private enum StationSelection: String {
+        case from, to
+    }
     let savedRouteStore: SavedRouteStore
     let stations: [Station]
     let originId: Station.ID?
@@ -12,27 +15,25 @@ struct HomeRouteHeader<LocationControl: View>: View {
     let routeSummary: String
     let routeDetailSummary: String?
     let currentStationName: String?
+    let showLastTrain: () -> Void
     let reverseRoute: () -> Void
     let selectRoute: (_ originId: Station.ID?, _ destinationId: Station.ID?, _ destinationOnly: Bool) -> Void
     @ViewBuilder var locationControl: () -> LocationControl
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
             Button {
                 withAnimation(.snappy) {
                     isRouteExpanded.toggle()
                 }
             } label: {
                 VStack(alignment: .leading, spacing: 4) {
-                    GeometryReader { geometry in
-                        Text(routeSummary)
-                            .font(.system(size: routeSummaryFontSize(for: geometry.size.width), weight: .bold))
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.95)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .frame(height: 28)
+                    Text(routeSummary)
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(.white)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
 
                     if let routeDetailSummary {
                         Text(routeDetailSummary)
@@ -52,28 +53,41 @@ struct HomeRouteHeader<LocationControl: View>: View {
             .accessibilityValue(isRouteExpanded ? "Expanded" : "Collapsed")
             .accessibilityHint(isRouteExpanded ? "Hide route controls" : "Change route")
 
-            HStack(alignment: .center, spacing: 4) {
+            }
+
+            let controlsLayout = dynamicTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 8))
+                : AnyLayout(HStackLayout(alignment: .center, spacing: 4))
+            controlsLayout {
                 if SavedRoutesFeature.isAvailable && savedRouteStore.shortcutsEnabled {
                     SavedRouteShortcuts(store: savedRouteStore, stations: stations,
-                                        originId: originId, destinationId: destinationId) { route in
+                                        originId: originId, destinationId: destinationId,
+                                        showLastTrain: showLastTrain) { route in
                         selectRoute(route.originId, route.destinationId, false)
                     }
                 } else {
                     Spacer(minLength: 0)
+                    Menu {
+                        Button("Last train tonight", systemImage: "moon.stars", action: showLastTrain)
+                            .disabled(originId == nil || destinationId == nil || originId == destinationId)
+                            .accessibilityIdentifier("home.lastTrain")
+                    } label: {
+                        Image(systemName: "ellipsis").frame(width: 44, height: 44)
+                            .foregroundStyle(.white)
+                    }
+                    .accessibilityLabel("Route options")
+                    .accessibilityIdentifier("home.route.options")
                 }
 
+                HStack(spacing: 4) {
                 Button {
                     reverseRoute()
                 } label: {
                     Image(systemName: "arrow.left.arrow.right")
-                        .font(.subheadline.weight(.semibold))
+                        .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(.white)
                         .frame(width: 44, height: 44)
-                        .background(Color.white.opacity(0.14), in: Circle())
-                        .overlay(
-                            Circle()
-                                .stroke(Color.white.opacity(0.18), lineWidth: 1)
-                        )
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(originId == nil || destinationId == nil || originId == destinationId)
@@ -86,30 +100,24 @@ struct HomeRouteHeader<LocationControl: View>: View {
                     }
                 } label: {
                     Image(systemName: isRouteExpanded ? "checkmark" : "pencil")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(width: 44, height: 44)
-                    .background(Color.white.opacity(0.14), in: Circle())
-                    .overlay(
-                        Circle()
-                            .stroke(Color.white.opacity(0.18), lineWidth: 1)
-                    )
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(isRouteExpanded ? "Hide route controls" : "Change route")
                 .accessibilityIdentifier("home.route.edit")
                 .help(isRouteExpanded ? "Done editing route" : "Change route")
+                }
+                .fixedSize(horizontal: true, vertical: false)
             }
 
             if isRouteExpanded {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 10) {
-                        stationPicker(title: "From", selection: originId) {
-                            selectRoute($0, destinationId, false)
-                        }
-                        stationPicker(title: "To", selection: destinationId) {
-                            selectRoute(originId, $0, true)
-                        }
+                        stationPicker(title: "From", selection: originId, field: .from)
+                        stationPicker(title: "To", selection: destinationId, field: .to)
                     }
 
                     if currentStationName == nil {
@@ -132,54 +140,95 @@ struct HomeRouteHeader<LocationControl: View>: View {
     }
 
 
-    private func routeSummaryFontSize(for availableWidth: CGFloat) -> CGFloat {
-        let maximumFontSize: CGFloat = 24
-        let minimumFontSize: CGFloat = 17
-        let font = UIFont.systemFont(ofSize: maximumFontSize, weight: .bold)
-        let measuredWidth = (routeSummary as NSString).size(withAttributes: [.font: font]).width
 
-        guard measuredWidth > 0 else { return maximumFontSize }
-        let fittedSize = maximumFontSize * max(availableWidth - 2, 1) / measuredWidth
-        return max(minimumFontSize, min(maximumFontSize, fittedSize))
-    }
-
-
-    private func stationPicker(title: String, selection: Station.ID?, onSelect: @escaping (Station.ID) -> Void) -> some View {
+    private func stationPicker(title: String, selection: Station.ID?, field: StationSelection) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(title)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.white.opacity(0.62))
 
-            Menu {
-                ForEach(stations) { station in
-                    Button(station.name) {
-                        onSelect(station.id)
-                    }
-                    .accessibilityIdentifier("home.route.\(title == "From" ? "from" : "to").\(station.name)")
-                }
-            } label: {
-                HStack(spacing: 6) {
-                    Text(stations.first(where: { $0.id == selection })?.name ?? "Select station")
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.68)
-                        .truncationMode(.tail)
+            HStack(spacing: 6) {
+                Text(stations.first(where: { $0.id == selection })?.name ?? "Select station")
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.68)
+                    .truncationMode(.tail)
 
-                    Spacer(minLength: 4)
+                Spacer(minLength: 4)
 
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(.white.opacity(0.58))
-                }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 9)
-                .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
-                .background(Color.black.opacity(0.18), in: RoundedRectangle(cornerRadius: 8))
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.white.opacity(0.58))
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier(title == "From" ? "home.route.from" : "home.route.to")
+            .foregroundStyle(.white)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+            .background(Color.black.opacity(0.18), in: RoundedRectangle(cornerRadius: 8))
+            .accessibilityHidden(true)
+            .overlay {
+                StableStationMenu(title: title, stations: stations, selection: selection,
+                                  identifier: "home.route.\(field.rawValue)") { stationID in
+                    if field == .from {
+                        selectRoute(stationID, destinationId, false)
+                    } else {
+                        selectRoute(originId, stationID, true)
+                    }
+                }
+            }
         }
     }
 
+}
+
+/// Retain the native menu across home countdown, location and schedule updates.
+private struct StableStationMenu: UIViewRepresentable {
+    let title: String
+    let stations: [Station]
+    let selection: Station.ID?
+    let identifier: String
+    let onSelect: (Station.ID) -> Void
+
+    struct Item: Equatable {
+        let id: Station.ID
+        let name: String
+    }
+
+    final class Coordinator {
+        fileprivate var items: [Item] = []
+        var selection: Station.ID?
+        var onSelect: (Station.ID) -> Void
+
+        init(onSelect: @escaping (Station.ID) -> Void) {
+            self.onSelect = onSelect
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(onSelect: onSelect) }
+
+    func makeUIView(context: Context) -> UIButton {
+        let button = UIButton(type: .custom)
+        button.showsMenuAsPrimaryAction = true
+        button.accessibilityHint = "Choose a station"
+        return button
+    }
+
+    func updateUIView(_ button: UIButton, context: Context) {
+        let coordinator = context.coordinator
+        // Refresh the callback even when the menu stays unchanged, so selecting
+        // one endpoint uses the latest value of the other endpoint.
+        coordinator.onSelect = onSelect
+        button.accessibilityIdentifier = identifier
+        button.accessibilityLabel = "\(title), \(stations.first { $0.id == selection }?.name ?? "Select station")"
+        let items = stations.map { Item(id: $0.id, name: $0.name) }
+        guard button.menu == nil || coordinator.items != items || coordinator.selection != selection else { return }
+        coordinator.items = items
+        coordinator.selection = selection
+        button.menu = UIMenu(options: .singleSelection, children: items.map { item in
+            UIAction(title: item.name, identifier: UIAction.Identifier(item.id),
+                     state: item.id == selection ? .on : .off) { [weak coordinator] _ in
+                coordinator?.onSelect(item.id)
+            }
+        })
+    }
 }

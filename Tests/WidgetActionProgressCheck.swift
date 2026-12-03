@@ -56,16 +56,22 @@ struct WidgetActionProgressCheck {
         precondition(source.contains("let effectiveLocation = WidgetRefreshState.guidanceAllowed"))
         precondition(source.contains("let reachabilityMode = !WidgetRefreshState.guidanceAllowed ? nil"))
         precondition(source.contains("mode ?? .driving"))
-        precondition(source.contains(".disabled(!WidgetReachabilitySettings.isEnabled || self.mode == nil)"))
+        precondition(source.contains(".disabled(!WidgetReachabilitySettings.isEnabled)"))
+        precondition(!source.contains(".disabled(!WidgetReachabilitySettings.isEnabled || self.mode == nil)"))
         for kind in ["reverse", "mode", "refresh"] {
             precondition(source.contains("WidgetActionProgress.begin(.\(kind))"))
+        }
+        for kind in ["reverse", "mode", "refresh"] {
             precondition(source.contains("Toggle(isOn: workingAction == .\(kind), intent:"))
         }
-        precondition(source.components(separatedBy: ".toggleStyle(WidgetActionProgressStyle(size: size))").count == 4)
-        let style = source.components(separatedBy: "private struct WidgetActionProgressStyle: ToggleStyle")[1]
+        precondition(source.components(separatedBy: ".toggleStyle(WidgetImmediateProgressStyle(size: size))").count == 2)
+        for kind in ["reverse", "mode", "refresh"] {
+            precondition(source.contains(".id(\"\(kind)-\\(renderDate.timeIntervalSinceReferenceDate)\")"))
+        }
+        let style = source.components(separatedBy: "private struct WidgetImmediateProgressStyle: ToggleStyle")[1]
             .components(separatedBy: "struct NextPATCOTrainHomeWidget")[0]
         precondition(style.contains("configuration.isOn.toggle()"))
-        precondition(style.contains("Image(systemName: \"hourglass\").opacity(configuration.isOn ? 1 : 0)"))
+        precondition(style.contains("Image(systemName: \"hourglass\")\n                    .opacity(configuration.isOn ? 1 : 0)"))
         precondition(!style.contains(".disabled("), "Optimistic feedback must not latch controls disabled")
         precondition(!style.contains("@State"), "Pending state must reset from the delivered timeline")
         precondition(source.components(separatedBy: "WidgetActionProgress.finish(progress)").count == 4)

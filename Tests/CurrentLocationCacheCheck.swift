@@ -15,6 +15,24 @@ struct CurrentLocationCacheCheck {
         XCTAssertTrue(decoded.location.speed == 0.2)
         XCTAssertTrue(decoded.location.timestamp == timestamp)
         XCTAssertTrue(decoded.location.horizontalAccuracy == 4)
+        XCTAssertNotNil(PhoneLocationPresentation.current(decoded.location, now: timestamp))
+        XCTAssertNotNil(PhoneLocationPresentation.current(decoded.location, now: timestamp.addingTimeInterval(30)))
+        XCTAssertNil(PhoneLocationPresentation.current(decoded.location, now: timestamp.addingTimeInterval(31)))
+        XCTAssertNil(PhoneLocationPresentation.current(decoded.location, now: timestamp.addingTimeInterval(-1)))
+        XCTAssertNil(PhoneLocationPresentation.current(nil, now: timestamp))
+        for accuracy in [-1.0, 0, 151, 1414, Double.infinity, Double.nan] {
+            let coarse = CLLocation(coordinate: decoded.location.coordinate, altitude: 0,
+                horizontalAccuracy: accuracy, verticalAccuracy: 1, timestamp: timestamp)
+            XCTAssertNil(PhoneLocationPresentation.current(coarse, now: timestamp))
+        }
+        let near = Station(id: "near", code: "1", name: "Near", latitude: snapshot.latitude,
+            longitude: snapshot.longitude, zone: "1", url: "")
+        let far = Station(id: "far", code: "2", name: "Far", latitude: snapshot.latitude + 0.1,
+            longitude: snapshot.longitude, zone: "1", url: "")
+        XCTAssertEqual(PhoneLocationPresentation.orderedStations([far, near], location: decoded.location,
+            now: timestamp).map(\.id), ["near", "far"])
+        XCTAssertEqual(PhoneLocationPresentation.orderedStations([far, near], location: decoded.location,
+            now: timestamp.addingTimeInterval(31)).map(\.id), ["far", "near"])
         var legacy = try JSONSerialization.jsonObject(with: JSONEncoder().encode(snapshot)) as! [String: Any]
         legacy.removeValue(forKey: "speed")
         let old = try JSONDecoder().decode(SharedCurrentLocationCache.Snapshot.self,

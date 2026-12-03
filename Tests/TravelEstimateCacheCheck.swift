@@ -138,10 +138,10 @@ struct TravelEstimateCacheCheck {
         XCTAssertTrue(dates.contains(now.addingTimeInterval(60)), "Catchability still recalculates each minute")
         let normal = WidgetTimelinePolicy.nextRefresh(now: now, hasService: true, hasGuidance: true,
                                                        locationTimestamp: now)
-        XCTAssertTrue(normal.date == now.addingTimeInterval(181))
+        XCTAssertEqual(normal.date, now.addingTimeInterval(900))
         let cachedRefresh = WidgetTimelinePolicy.nextRefresh(now: now, hasService: true, hasGuidance: true,
             locationTimestamp: now, estimateTimestamp: now.addingTimeInterval(-200))
-        XCTAssertTrue(cachedRefresh.date == now.addingTimeInterval(100), "Request renewal at Maps expiry while precomputed entries still invalidate stale guidance")
+        XCTAssertEqual(cachedRefresh.date, now.addingTimeInterval(900), "Maps expiry must not consume another provider reload; timeline entries invalidate stale guidance")
         print("Travel estimate cache checks passed: movement, station, mode limits, age and timeline freshness")
     }
 }

@@ -24,6 +24,13 @@ struct DSTScheduleCheck {
             (day(11, 1), "24:06:00", "2026-11-02T05:06:00Z")
         ]
         let originalZone = NSTimeZone.default
+        XCTAssertEqual(PATCOClock.nextScheduleDay(after: instant("2026-03-08T16:00:00Z"),
+            lastAvailableDate: day(3, 10)), instant("2026-03-09T04:00:00Z"))
+        XCTAssertEqual(PATCOClock.nextScheduleDay(after: instant("2026-11-01T17:00:00Z"),
+            lastAvailableDate: day(11, 3)), instant("2026-11-02T05:00:00Z"))
+        XCTAssertNil(PATCOClock.nextScheduleDay(after: day(11, 3), lastAvailableDate: day(11, 3)))
+        XCTAssertEqual(PATCOClock.nextScheduleDay(after: instant("2026-11-18T04:59:00Z"),
+            lastAvailableDate: day(11, 20)), day(11, 18))
         defer { NSTimeZone.default = originalZone }
         for zone in ["America/New_York", "America/Los_Angeles", "Asia/Tokyo"] {
             NSTimeZone.default = TimeZone(identifier: zone)!
@@ -92,12 +99,12 @@ struct DSTScheduleCheck {
             XCTAssertTrue(cachedWarnings[PATCOClock.calendar.startOfDay(for: date)] == overnightPDF.hasUnconfirmedTimes(on: date))
         }
         let widget = try SourceInspection.widget()
-        XCTAssertTrue(widget.contains("DST times unconfirmed; check PDF"))
-        XCTAssertTrue(widget.contains("formatter.string(from: date) + PATCOClock.timeZoneSuffix(date)"))
+        XCTAssertTrue(widget.contains("Clock change: check schedule PDF"))
+        XCTAssertTrue(widget.contains("timeZone: PATCOClock.calendar.timeZone) + PATCOClock.timeZoneSuffix(date)"))
         let detail = try String(contentsOfFile: "NextPATCOTrain/TripDetailPresentation.swift", encoding: .utf8)
         XCTAssertTrue(detail.contains("isSpecialSchedule: departure.isSpecialSchedule"))
-        let tracking = try String(contentsOfFile: "NextPATCOTrain/TripTrackingController.swift", encoding: .utf8)
-        XCTAssertTrue(tracking.contains("isSpecialSchedule: isSpecialSchedule)"))
+        let tracking = try String(contentsOfFile: "NextPATCOTrain/PATCOLiveActivityStarter.swift", encoding: .utf8)
+        XCTAssertTrue(tracking.contains("clockOccurrence: stopTime.clockOccurrence"))
         XCTAssertTrue(tracking.contains("scheduledStops.compactMap"))
         XCTAssertTrue(!tracking.contains("?? serviceDate"), "Invalid PDF stop times must not become midnight Live Activity events")
         print("DST schedule checks passed: transition hours, overnight service, duration, PDF separation, device zones and Live Activity wiring")

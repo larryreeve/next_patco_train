@@ -5,7 +5,9 @@ import SwiftUI
 struct NextPATCOTrainApp: App {
     init() {
         #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-storeScreenshots") { return }
         if ProcessInfo.processInfo.arguments.contains("-arrivalScreenPreview") { return }
+        if ProcessInfo.processInfo.arguments.contains("-scheduleWarningPreview") { return }
         #endif
         PATCOAppShortcuts.updateAppShortcutParameters()
         DestinationRegionMonitor.shared.start()
@@ -14,7 +16,11 @@ struct NextPATCOTrainApp: App {
     var body: some Scene {
         WindowGroup {
             #if DEBUG && targetEnvironment(simulator)
-            if ProcessInfo.processInfo.arguments.contains("-arrivalScreenPreview") {
+            if ProcessInfo.processInfo.arguments.contains("-scheduleWarningPreview") {
+                ScheduleWarningPreview()
+            } else if ProcessInfo.processInfo.arguments.contains("-storeScreenshots") {
+                StoreScreenshotScreen()
+            } else if ProcessInfo.processInfo.arguments.contains("-arrivalScreenPreview") {
                 ArrivalScreenPreview.screen
             } else {
                 ContentView()

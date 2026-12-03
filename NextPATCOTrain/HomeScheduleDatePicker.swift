@@ -9,6 +9,7 @@ struct HomeScheduleDatePicker: View {
 
     var body: some View {
         NavigationStack {
+          ScrollView {
             VStack(spacing: 12) {
                 DatePicker(
                     "Departure date",
@@ -17,30 +18,42 @@ struct HomeScheduleDatePicker: View {
                     displayedComponents: .date
                 )
                 .datePickerStyle(.graphical)
+                .fixedSize(horizontal: false, vertical: true)
                 .labelsHidden()
                 .accessibilityLabel("Departure date")
                 .environment(\.timeZone, patcoCalendar.timeZone)
 
-                Spacer(minLength: 0)
-
-                HStack(spacing: 12) {
+                VStack(spacing: 12) {
+                  HStack(spacing: 12) {
                     Button("Today") {
                         selectedScheduleDate = Date()
                         dismiss()
                     }
                     .buttonStyle(.bordered)
 
+                    if let tomorrow = PATCOClock.nextScheduleDay(after: Date(), lastAvailableDate: lastSelectableScheduleDate) {
+                        Button("Tomorrow") {
+                            selectedScheduleDate = tomorrow
+                            dismiss()
+                        }
+                        .buttonStyle(.bordered)
+                        .accessibilityIdentifier("schedule.tomorrow")
+                    }
+                  }
+
                     Button("Show departures") {
                         selectedScheduleDate = draftScheduleDate
                         dismiss()
                     }
                     .buttonStyle(.borderedProminent)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .tint(Color.patcoWine)
+                    .frame(maxWidth: .infinity)
                 }
                 .font(.subheadline.weight(.semibold))
             }
             .padding(16)
-            .background(Color.patcoCream.ignoresSafeArea())
+          }
+            .background(Color.patcoPanel.ignoresSafeArea())
             .navigationTitle("Departure date")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -56,7 +69,7 @@ struct HomeScheduleDatePicker: View {
         }
         .tint(Color.patcoWine)
         .environment(\.colorScheme, .light)
-        .presentationDetents([.height(520), .large])
+        .presentationDetents([.height(620), .large])
     }
 
 }

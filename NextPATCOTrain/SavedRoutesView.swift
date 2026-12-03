@@ -5,10 +5,12 @@ struct SavedRouteShortcuts: View {
     let stations: [Station]
     let originId: String?
     let destinationId: String?
+    var showLastTrain: (() -> Void)? = nil
     let onSelect: (SavedRoute) -> Void
     @State private var showsManager = false
     @State private var editingRoute: SavedRoute?
     @ScaledMetric(relativeTo: .subheadline) private var shortcutHeight = 44.0
+    @ScaledMetric(relativeTo: .subheadline) private var shortcutMaximumWidth = 140.0
 
     private var currentSavedRoute: SavedRoute? {
         store.savedRoute(originId: originId, destinationId: destinationId)
@@ -38,7 +40,7 @@ struct SavedRouteShortcuts: View {
                                     .foregroundStyle(selected ? Color.patcoGold : .white)
                                     .lineLimit(1)
                                     .truncationMode(.tail)
-                                    .frame(maxWidth: 140, alignment: .leading)
+                                    .frame(maxWidth: shortcutMaximumWidth, alignment: .leading)
                                     .fixedSize(horizontal: true, vertical: false)
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 6)
@@ -86,15 +88,24 @@ struct SavedRouteShortcuts: View {
     }
 
     private var manageRoutesButton: some View {
-        Button {
-            showsManager = true
+        Menu {
+            Button("Manage saved routes", systemImage: "bookmark") {
+                showsManager = true
+            }
+            if let showLastTrain {
+                Button("Last train tonight", systemImage: "moon.stars", action: showLastTrain)
+                    .disabled(originId == nil || destinationId == nil || originId == destinationId)
+                    .accessibilityIdentifier("home.lastTrain")
+            }
         } label: {
             Image(systemName: "ellipsis")
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
-        .accessibilityLabel("Manage saved routes")
-        .help("Manage saved routes")
+        .accessibilityLabel("Route options")
+        .menuOrder(.fixed)
+        .accessibilityIdentifier("home.route.options")
+        .help("Route options")
     }
 
     private var currentRouteAction: some View {

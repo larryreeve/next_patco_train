@@ -80,6 +80,15 @@ struct StationStopEvidence: Codable, Equatable {
 
 // Displaying the current station is independent of confirming destination arrival.
 // Coarse underground fixes can suggest a departure station, never confirm arrival.
+/// Coarse fixes can support passage without supporting current station presence.
+enum UndergroundStationPresence {
+    static func isDeparting(_ location: CLLocation, distance: Double,
+                            previousDistance: Double?) -> Bool {
+        if !location.speed.isFinite || location.speed > 2 { return true }
+        return previousDistance.map { distance > 75 && distance - $0 >= 35 } ?? false
+    }
+}
+
 struct UndergroundDepartureEvidence {
     private var route: [String] = []
     private var progress: Int?
@@ -88,6 +97,8 @@ struct UndergroundDepartureEvidence {
     private var candidate: String?
     private var candidateSince: Date?
     private var count = 0
+    private var candidateDistance: Double?
+    private var departedStationId: String?
 
     mutating func observe(route: [String], stationId: String?, reliable: Bool,
                           underground: Bool, distance: Double, otherDistance: Double,
@@ -112,9 +123,17 @@ struct UndergroundDepartureEvidence {
             candidate = nil; count = 0
             return nil
         }
+        if stationId != departedStationId { departedStationId = nil }
+        if candidate == stationId,
+           UndergroundStationPresence.isDeparting(location, distance: distance,
+                                                   previousDistance: candidateDistance) {
+            departedStationId = stationId
+        }
         guard journeyActive, let progress, index >= progress, index < route.count - 1,
               let anchorAt, now.timeIntervalSince(anchorAt) <= 1800,
-              underground, distance <= 150, otherDistance - distance >= 75 else {
+              underground, distance <= 150, otherDistance - distance >= 75,
+              stationId != departedStationId,
+              !UndergroundStationPresence.isDeparting(location, distance: distance, previousDistance: nil) else {
             candidate = nil; count = 0
             return nil
         }
@@ -122,6 +141,7 @@ struct UndergroundDepartureEvidence {
             candidate = stationId; candidateSince = location.timestamp; count = 0
         }
         count += 1
+        candidateDistance = distance
         guard count >= 3, let candidateSince,
               location.timestamp.timeIntervalSince(candidateSince) >= 10 else { return nil }
         self.progress = index
@@ -165,8 +185,8 @@ struct CurrentStationEvidence {
     }
 }
 
-struct NearestStationSelectionRequest {
-    enum Outcome: Equatable {
+struct NearestStationSelectionRequest: Sendable {
+    enum Outcome: Equatable, Sendable {
         case waiting, cancelled, denied, timedOut, routeChanged
         case staleLocation, inaccurateLocation, ambiguousStation, invalidLocation, stationsUnavailable
         case selected(SharedRouteCoordinator.Route)

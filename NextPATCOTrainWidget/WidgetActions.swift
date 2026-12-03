@@ -23,14 +23,24 @@ private enum WidgetInteractiveRefresh {
             allowsCachedFallback: false,
             diagnosticRunID: diagnosticRunID
         )
+        SharedWidgetDiagnostics.record("Widget refresh location returned", detail: "Starting local schedule preparation")
         guard canContinue(reserving: 4) else { return }
+        SharedWidgetDiagnostics.record("Widget refresh schedule load started", detail: "Loading the local timetable")
         let store = PATCOScheduleStore()
-        let schedules = await NextPATCOTrainWidgetProvider().specialSchedulesForDepartureWindow(from: Date(), force: true)
+        guard canContinue() else { return }
+        SharedWidgetDiagnostics.record("Widget refresh timetable loaded", detail: "Reading cached special schedules")
+        let calendar = PATCOClock.calendar
+        let schedules = SharedSpecialScheduleCache.schedules(
+            matching: SpecialScheduleSnapshot.window(Date(), calendar: calendar), calendar: calendar)
+        SharedWidgetDiagnostics.record("Widget refresh schedules loaded",
+            detail: "Using \(schedules.count) cached special schedules before checking for updates")
         guard canContinue() else { return }
         store.applySpecialSchedules(schedules)
+        guard canContinue() else { return }
         _ = NextPATCOTrainWidgetProvider().selectedRoute(in: store, currentLocation: location, reloadWidgets: false)
         let refreshedEstimate = canContinue(reserving: 8) ? await NextPATCOTrainWidgetProvider().refreshTravelTimeEstimate(
-            at: Date(), store: store, currentLocation: location, force: true, reloadWidgets: false
+            at: Date(), store: store, currentLocation: location, force: true, reloadWidgets: false,
+            deadline: progress.startedAt.addingTimeInterval(20)
         ) : false
         guard canContinue() else { return }
         if let pendingRefresh,
@@ -46,6 +56,11 @@ private enum WidgetInteractiveRefresh {
         WidgetRefreshState.recordLocationOutcome(available: location.map {
             LocationGuidancePolicy.isUsable($0, maxAge: 180)
         } ?? false)
+        SharedWidgetDiagnostics.record("Widget refresh guidance prepared",
+            detail: "Shared departures and travel guidance saved before the optional schedule check")
+        // The following provider refresh checks schedules separately from this action.
+        SharedWidgetDiagnostics.record("Widget schedule check deferred",
+            detail: "Reachability published first; schedule verification reserved for the next provider refresh")
         SharedWidgetDiagnostics.record("Widget refresh action completed", detail: "Shared departures published; reload deferred until action completion")
     }
 }
@@ -58,12 +73,24 @@ struct RefreshPATCOWidgetIntent: AppIntent {
     func perform() async throws -> some IntentResult {
         guard WidgetReachabilitySettings.isEnabled else { return .result() }
         guard let progress = WidgetActionProgress.begin(.refresh) else { return .result() }
+        WidgetCenter.shared.reloadTimelines(ofKind: "NextPATCOTrainWidget")
         defer {
-            WidgetActionProgress.finish(progress)
-            SharedWidgetDiagnostics.recordReloadRequest(action: "Home Screen refresh")
-            WidgetCenter.shared.reloadAllTimelines()
+            // Returning the intent must not wait on the same storage that timed out.
+            SharedStorageExecutor.enqueue {
+                WidgetActionProgress.finish(progress)
+                SharedWidgetDiagnostics.recordReloadRequest(action: "Home Screen refresh")
+                WidgetCenter.shared.reloadAllTimelines()
+            }
         }
-        await WidgetInteractiveRefresh.perform(progress: progress)
+        let completed = await WidgetRefreshDeadline.run {
+            await WidgetInteractiveRefresh.perform(progress: progress)
+        }
+        if !completed {
+            SharedStorageExecutor.enqueue {
+                SharedWidgetDiagnostics.record("Widget refresh deadline reached",
+                    detail: "Refresh stopped waiting after its work budget; retaining saved departures and requesting recovery")
+            }
+        }
         return .result()
     }
 }
@@ -121,15 +148,18 @@ struct ReversePATCOWidgetRouteIntent: AppIntent {
             SharedJourneyTracking.end()
             SharedWidgetDiagnostics.record("Widget route reversed", detail: "Revision \(route.revision): \(route.originId) to \(route.destinationId)")
         }
-        let shared = NextPATCOTrainWidgetProvider().updateSharedTrip(store: store,
-            location: WidgetRefreshState.authorizedCachedLocation, reloadWidgets: false)
+        // Publish local departures first. The next provider pass handles travel guidance.
+        let shared = SharedRouteCoordinator.current().flatMap { route in
+            SharedTripState.update(store: store, routeRevision: route.revision,
+                location: nil, locationAllowed: false, reuseLoadedStore: true)?.snapshot
+        }
         if let shared {
             _ = SharedRouteDefaults.recordHomeWidgetRoute(originId: shared.origin.id,
                                                           destinationId: shared.destination.id)
         }
         WidgetRefreshState.actionCompleted()
         SharedWidgetDiagnostics.record("Widget reversal action completed",
-            detail: "Prepared in \(Int(Date().timeIntervalSince(startedAt) * 1000)) ms; reload deferred until action completion")
+            detail: "Local departures prepared in \(Int(Date().timeIntervalSince(startedAt) * 1000)) ms; travel guidance deferred; reload at action completion")
         return .result()
     }
 }
@@ -155,6 +185,7 @@ struct TogglePATCOReachabilityModeIntent: AppIntent {
     func perform() async throws -> some IntentResult {
         guard WidgetReachabilitySettings.isEnabled else { return .result() }
         guard let progress = WidgetActionProgress.begin(.mode) else { return .result() }
+        WidgetCenter.shared.reloadTimelines(ofKind: "NextPATCOTrainWidget")
         defer {
             WidgetActionProgress.finish(progress)
             SharedWidgetDiagnostics.recordReloadRequest(action: "Home Screen travel mode change")

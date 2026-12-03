@@ -45,7 +45,19 @@ struct MorningRideReplayCheck {
                 let expected = stations.first { $0.code == event.lastAccepted }!
                 XCTAssertTrue(progress.arrivalAnchorStationId == expected.id,
                     "Morning replay at +\(event.seconds)s: expected \(expected.name), got \(progress.arrivalAnchorStationId ?? "none")")
-                XCTAssertTrue(progress.mapPosition(stations: stations, geometry: nil, now: now)?.coordinate.latitude == expected.latitude)
+                let marker = progress.mapPosition(stations: stations, geometry: nil, now: now)
+                if let nearby = progress.estimatedNearbyStation(stations: stations, now: now) {
+                    XCTAssertEqual(marker?.coordinate.latitude, nearby.latitude)
+                    XCTAssertEqual(marker?.title, "Near \(nearby.name) · estimated")
+                    XCTAssertEqual(marker?.isFreshGPS, false)
+                } else {
+                    // Successive coarse fixes at 12/13th then 15/16th now infer
+                    // passage of 12/13th, without changing the observed ETA anchor.
+                    // The last fix moves away; it cannot confirm destination arrival.
+                    let markerStation = (501...648).contains(event.seconds)
+                        ? stations.first { $0.code == "13" }! : expected
+                    XCTAssertEqual(marker?.coordinate.latitude, markerStation.latitude)
+                }
                 let original = progress
                 progress.observe(location, stations: stations, geometry: nil, departure: base.addingTimeInterval(-60),
                     arrival: scheduled[stations.last!.id]!, now: now, stationArrivals: scheduled)

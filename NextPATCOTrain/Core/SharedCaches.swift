@@ -3,8 +3,26 @@ import CoreLocation
 import Foundation
 import Darwin
 
+enum SharedCacheValidation {
+    static let maximumTravelMinutes = 24 * 60
+
+    static func date(_ value: Date) -> Bool {
+        let seconds = value.timeIntervalSince1970
+        return seconds.isFinite && (-2_208_988_800...7_258_118_400).contains(seconds)
+    }
+
+    static func coordinate(latitude: Double, longitude: Double) -> Bool {
+        latitude.isFinite && longitude.isFinite && (-90...90).contains(latitude) && (-180...180).contains(longitude)
+    }
+
+    static func travelMinutes(seconds: TimeInterval) -> Int? {
+        guard seconds.isFinite, seconds >= 0, seconds <= Double(maximumTravelMinutes) * 60 else { return nil }
+        return max(1, Int(ceil(seconds / 60)))
+    }
+}
+
 enum SharedTravelTimeEstimateCache {
-    enum Mode: String, Codable {
+    enum Mode: String, Codable, Sendable {
         case walking
         case driving
     }
@@ -18,17 +36,37 @@ enum SharedTravelTimeEstimateCache {
         var routeDistanceMeters: Double? = nil
         var requestStartedAt: Date? = nil
 
+        var hasValidValues: Bool {
+            (0...SharedCacheValidation.maximumTravelMinutes).contains(minutes)
+                && SharedCacheValidation.coordinate(latitude: sourceLatitude, longitude: sourceLongitude)
+                && SharedCacheValidation.date(fetchedAt)
+                && requestStartedAt.map(SharedCacheValidation.date) != false
+                && routeDistanceMeters.map { $0.isFinite && (0...1_000_000).contains($0) } != false
+        }
+
         func isValid(for origin: Station, currentLocation: CLLocation,
                      mode: Mode? = nil, now: Date = Date()) -> Bool {
             let movementLimit: CLLocationDistance
             switch mode {
             case .walking: movementLimit = 50
-            case .driving: movementLimit = 100
+            case .driving: movementLimit = 1_000
             case nil: movementLimit = 250
             }
-            return originId == origin.id
-                && (0..<5 * 60).contains(now.timeIntervalSince(fetchedAt))
+            return hasValidValues && originId == origin.id
+                && now >= fetchedAt && now < expirationDate(mode: mode, currentLocation: currentLocation)
                 && sourceLocation.distance(from: currentLocation) < movementLimit
+        }
+
+        func expirationDate(mode: Mode?, currentLocation: CLLocation) -> Date {
+            // A moving driver can reuse a recent route while its replacement is calculated,
+            // but must never carry a displaced estimate for the stationary five-minute lifetime.
+            let moving = mode == .driving && sourceLocation.distance(from: currentLocation) >= 100
+            return fetchedAt.addingTimeInterval(moving ? 60 : 300)
+        }
+
+        func needsDrivingRefresh(currentLocation: CLLocation, now: Date) -> Bool {
+            let age = now.timeIntervalSince(fetchedAt)
+            return age >= 240 || (age >= 30 && sourceLocation.distance(from: currentLocation) >= 100)
         }
 
         private var sourceLocation: CLLocation {
@@ -50,35 +88,31 @@ enum SharedTravelTimeEstimateCache {
         let defaults = suppliedDefaults ?? self.defaults
         let root = directory ?? FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: suiteName)
         guard let root else { return false }
-        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let descriptor = open(root.appendingPathComponent("travel-estimate.lock").path, O_CREAT | O_RDWR, S_IRUSR | S_IWUSR)
-        guard descriptor >= 0 else { return false }
-        defer { close(descriptor) }
-        guard flock(descriptor, LOCK_EX) == 0 else { return false }
-        defer { flock(descriptor, LOCK_UN) }
-        if let data = defaults.data(forKey: key(for: mode)),
-           let existing = try? JSONDecoder().decode(Estimate.self, from: data) {
-            if let requestStartedAt {
-                if (existing.requestStartedAt ?? existing.fetchedAt) > requestStartedAt { return false }
-            } else if existing.fetchedAt > fetchedAt {
-                return false
+        return (try? SharedRoutePersistence.withCoordinatedAccess(root: root, lockName: "travel-estimate.lock") {
+            if let data = defaults.data(forKey: key(for: mode)),
+               let existing = try? JSONDecoder().decode(Estimate.self, from: data) {
+                if let requestStartedAt {
+                    if (existing.requestStartedAt ?? existing.fetchedAt) > requestStartedAt { return false }
+                } else if existing.fetchedAt > fetchedAt {
+                    return false
+                }
             }
-        }
-        let estimate = Estimate(
-            originId: origin.id,
-            sourceLatitude: currentLocation.coordinate.latitude,
-            sourceLongitude: currentLocation.coordinate.longitude,
-            minutes: minutes,
-            fetchedAt: fetchedAt,
-            routeDistanceMeters: routeDistanceMeters,
-            requestStartedAt: requestStartedAt
-        )
+            let estimate = Estimate(
+                originId: origin.id,
+                sourceLatitude: currentLocation.coordinate.latitude,
+                sourceLongitude: currentLocation.coordinate.longitude,
+                minutes: minutes,
+                fetchedAt: fetchedAt,
+                routeDistanceMeters: routeDistanceMeters,
+                requestStartedAt: requestStartedAt
+            )
 
-        if let data = try? JSONEncoder().encode(estimate) {
-            defaults.set(data, forKey: key(for: mode))
-            return true
-        }
-        return false
+            if estimate.hasValidValues, let data = try? JSONEncoder().encode(estimate) {
+                defaults.set(data, forKey: key(for: mode))
+                return true
+            }
+            return false
+        }) ?? false
     }
 
     static func estimate(mode: Mode, origin: Station, currentLocation: CLLocation,
@@ -100,21 +134,17 @@ enum SharedTravelTimeEstimateCache {
         let defaults = suppliedDefaults ?? self.defaults
         let root = directory ?? FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: suiteName)
         guard let root else { return false }
-        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let descriptor = open(root.appendingPathComponent("travel-estimate.lock").path, O_CREAT | O_RDWR, S_IRUSR | S_IWUSR)
-        guard descriptor >= 0 else { return false }
-        defer { close(descriptor) }
-        guard flock(descriptor, LOCK_EX) == 0 else { return false }
-        defer { flock(descriptor, LOCK_UN) }
-        if let requestStartedAt {
-            guard let data = defaults.data(forKey: key(for: mode)),
-                  let existing = try? JSONDecoder().decode(Estimate.self, from: data),
-                  originId == nil || existing.originId == originId,
-                  existing.fetchedAt <= requestStartedAt,
-                  (existing.requestStartedAt ?? existing.fetchedAt) <= requestStartedAt else { return false }
-        }
-        defaults.removeObject(forKey: key(for: mode))
-        return true
+        return (try? SharedRoutePersistence.withCoordinatedAccess(root: root, lockName: "travel-estimate.lock") {
+            if let requestStartedAt {
+                guard let data = defaults.data(forKey: key(for: mode)),
+                      let existing = try? JSONDecoder().decode(Estimate.self, from: data),
+                      originId == nil || existing.originId == originId,
+                      existing.fetchedAt <= requestStartedAt,
+                      (existing.requestStartedAt ?? existing.fetchedAt) <= requestStartedAt else { return false }
+            }
+            defaults.removeObject(forKey: key(for: mode))
+            return true
+        }) ?? false
     }
 
     private static func key(for mode: Mode) -> String {
@@ -378,6 +408,12 @@ enum SharedCurrentLocationCache {
         let timestamp: Date
         var speed: CLLocationSpeed? = nil
 
+        var hasValidValues: Bool {
+            SharedCacheValidation.coordinate(latitude: latitude, longitude: longitude)
+                && horizontalAccuracy.isFinite && horizontalAccuracy >= 0
+                && SharedCacheValidation.date(timestamp)
+        }
+
         var location: CLLocation {
             CLLocation(
                 coordinate: CLLocationCoordinate2D(latitude: latitude, longitude: longitude),
@@ -408,7 +444,7 @@ enum SharedCurrentLocationCache {
             speed: location.speed.isFinite && location.speed >= 0 ? location.speed : nil
         )
 
-        if let data = try? JSONEncoder().encode(snapshot) {
+        if snapshot.hasValidValues, let data = try? JSONEncoder().encode(snapshot) {
             defaults.set(data, forKey: locationKey)
             defaults.removeObject(forKey: freshLocationRequiredUntilKey)
         }
@@ -434,7 +470,8 @@ enum SharedCurrentLocationCache {
     static func location(maxAge: TimeInterval = 10 * 60) -> CLLocation? {
         guard let data = defaults.data(forKey: locationKey),
               let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data),
-              Date().timeIntervalSince(snapshot.timestamp) <= maxAge else {
+              snapshot.hasValidValues,
+              (0...max(0, maxAge)).contains(Date().timeIntervalSince(snapshot.timestamp)) else {
             return nil
         }
 
@@ -455,12 +492,18 @@ struct TravelEstimateRequestGate {
 }
 
 enum EarlierDeparturesPolicy {
+    static let trackingGracePeriod: TimeInterval = 5 * 60
+
+    static func earliestDeparture(at now: Date) -> Date {
+        now.addingTimeInterval(-trackingGracePeriod)
+    }
+
     static func visibleDepartures(_ departures: [Departure], isViewingToday: Bool, now: Date) -> [Departure] {
         departures.filter { shouldDisplay(departureDate: $0.departureDate, isViewingToday: isViewingToday, now: now) }
     }
 
     static func shouldDisplay(departureDate: Date, isViewingToday: Bool, now: Date) -> Bool {
-        !isViewingToday || departureDate >= now
+        !isViewingToday || departureDate >= earliestDeparture(at: now)
     }
 
     static func collapsibleCount(unreachable: [Bool?], hasReliableEstimate: Bool) -> Int {
@@ -468,5 +511,22 @@ enum EarlierDeparturesPolicy {
         // Unknown guidance breaks the group; never collapse the entire list.
         let count = unreachable.prefix { $0 == true }.count
         return count < unreachable.count ? count : 0
+    }
+
+    static func collapsibleCount(departureDates: [Date], unreachable: [Bool?],
+                                 isViewingToday: Bool, hasReliableEstimate: Bool, now: Date) -> Int {
+        guard isViewingToday, departureDates.count == unreachable.count else { return 0 }
+        // Scheduled times in the past need no location estimate. Keep them
+        // expandable when an upcoming train exists, including with GPS denied.
+        let pastCount = departureDates.prefix { $0 < now }.count
+        guard pastCount < departureDates.count else { return 0 }
+        guard hasReliableEstimate,
+              zip(departureDates, unreachable).contains(where: { $0 >= now && $1 == false }) else { return pastCount }
+        // Grace-period rows remain selectable, but must not block fresh catchability guidance.
+        // This groups scheduled times only; it does not assert that a train actually departed.
+        let candidates = zip(departureDates, unreachable).map { date, status -> Bool? in
+            date < now ? true : status
+        }
+        return collapsibleCount(unreachable: candidates, hasReliableEstimate: true)
     }
 }

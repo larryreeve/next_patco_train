@@ -51,3 +51,16 @@ enum ScheduledTripExpiration {
         now >= deadline(arrivalDate: arrivalDate)
     }
 }
+
+/// Describes presentation effects after a durable route revision is observed.
+struct HomeRouteTransition: Equatable {
+    let changed: Bool
+    let completedStationId: String?
+    let clearsUndergroundEvidence: Bool
+
+    init(previousRevision: Int?, route: SharedRouteCoordinator.Route) {
+        changed = previousRevision != route.revision
+        completedStationId = changed && route.completesJourney ? route.originId : nil
+        clearsUndergroundEvidence = changed && !route.event.isTemporary
+    }
+}

@@ -1,7 +1,6 @@
 import Combine
 import CoreLocation
 import Foundation
-import Darwin
 
 enum SharedRouteCoordinator {
     struct TemporaryRoute: Codable, Equatable {
@@ -9,7 +8,8 @@ enum SharedRouteCoordinator {
         let destinationId: String
         let manual: Bool
     }
-    struct Route: Codable, Equatable {
+    // Value-only persisted state transferred from the serial storage executor.
+    struct Route: Codable, Equatable, @unchecked Sendable {
         let originId: String
         let destinationId: String
         let savedOriginId: String
@@ -49,10 +49,17 @@ enum SharedRouteCoordinator {
 
     @discardableResult
     static func beginJourney(_ session: JourneyProgressSession, expectedRevision: Int,
-                             now: Date = Date(), directory: URL? = nil, explicitRestart: Bool = false) -> Route? {
-        transaction(directory: directory) { route in
+                             now: Date = Date(), directory: URL? = nil, explicitRestart: Bool = false,
+                             stationIds: [String]? = nil,
+                             loadStationIds: () -> [String] = { PATCOScheduleStore().stations.map(\.id) }) -> Route? {
+        return transaction(directory: directory) { route in
+            guard let old = route, old.revision == expectedRevision,
+                  let url = URL(string: session.deepLink), let link = DepartureDeepLink(url: url) else { return }
+            // Only intermediate boarding needs the full line's station ordering.
+            let needsOrdering = link.originId != old.originId && link.originId != old.temporaryRoute?.originId
+            let orderedIds = needsOrdering ? (stationIds ?? loadStationIds()) : []
             JourneyCoordinator.start(session, route: &route, expectedRevision: expectedRevision,
-                                     now: now, explicitRestart: explicitRestart)
+                                     now: now, explicitRestart: explicitRestart, stationIds: orderedIds)
         }
     }
 
@@ -81,17 +88,30 @@ enum SharedRouteCoordinator {
 
     @discardableResult
     static func destinationRegionEntered(stationId: String, expectedRevision: Int, stations: [Station],
+                                         location: CLLocation? = nil,
                                          now: Date = Date(), directory: URL? = nil) -> Route? {
         transaction(directory: directory) { route in
             guard let old = route, old.revision == expectedRevision, old.destinationId == stationId,
                   old.blockedArrivalDestinationId == nil, now > old.updatedAt,
-                  stations.contains(where: { $0.id == stationId }) else { return }
+                  let destination = stations.first(where: { $0.id == stationId }) else { return }
+            // Region callbacks can arrive far from the destination underground.
+            // They are a hint, not sufficient evidence to terminate a journey.
+            guard let location, location.timestamp > old.updatedAt,
+                  (0...15).contains(now.timeIntervalSince(location.timestamp)),
+                  location.horizontalAccuracy.isFinite,
+                  (0.001...50).contains(location.horizontalAccuracy) else { return }
+            let distance = location.distance(from: destination.location)
+            let otherDistance = stations.filter { $0.id != stationId }
+                .map { location.distance(from: $0.location) }.min() ?? .infinity
+            guard distance.isFinite,
+                  distance + location.horizontalAccuracy <= LocationGuidancePolicy.stationRadiusMeters,
+                  otherDistance - distance >= max(75, 2 * location.horizontalAccuracy) else { return }
             let returnId = SharedWidgetRouteMemory.returnDestination(arrivingAt: stationId,
                 currentOrigin: old.originId, savedOrigin: old.savedOriginId, savedDestination: old.savedDestinationId)
             guard returnId != stationId, stations.contains(where: { $0.id == returnId }) else { return }
             route = Route(originId: stationId, destinationId: returnId,
                 savedOriginId: stationId, savedDestinationId: returnId,
-                revision: old.revision + 1, updatedAt: now, lastLocationAt: nil,
+                revision: old.revision + 1, updatedAt: now, lastLocationAt: location.timestamp,
                 reason: JourneyRouteEvent.backgroundArrival.rawValue, manual: false)
         }
     }
@@ -171,7 +191,11 @@ enum SharedRouteCoordinator {
     @discardableResult
     static func recoverReturnDirection(expectedRevision: Int, location: CLLocation?, stations: [Station],
                                        now: Date = Date(), directory: URL? = nil) -> Route? {
-        transaction(directory: directory) { route in
+        var diagnosticDetail: String?
+        defer {
+            if let diagnosticDetail { ArrivalDiagnostics.record("Underground return recovery", detail: diagnosticDetail) }
+        }
+        return transaction(directory: directory) { route in
             guard let old = route, old.revision == expectedRevision,
                   let origin = stations.first(where: { $0.id == old.savedOriginId }),
                   let destination = stations.first(where: { $0.id == old.destinationId }),
@@ -192,7 +216,7 @@ enum SharedRouteCoordinator {
             route?.returnDirectionEvidence = evidence
             if directory == nil, let diagnostic = evidence.undergroundDiagnostic,
                diagnostic != old.returnDirectionEvidence?.undergroundDiagnostic {
-                ArrivalDiagnostics.record("Underground return recovery", detail: "\(destination.name): \(diagnostic)")
+                diagnosticDetail = "\(destination.name): \(diagnostic)"
             }
             guard recovered, old.blockedArrivalDestinationId == nil else { return }
             let returnId = SharedWidgetRouteMemory.returnDestination(arrivingAt: destination.id,
@@ -209,7 +233,8 @@ enum SharedRouteCoordinator {
                              now: Date = Date(), directory: URL? = nil,
                              expectedArrival: Date? = nil) -> DestinationArrivalGate? {
         var result: DestinationArrivalGate?
-        _ = transaction(directory: directory) { route in
+        var diagnostic: (String, DiagnosticContext)?
+        let persisted = transaction(directory: directory) { route in
             guard let old = route, old.revision == expectedRevision else { return }
             guard let location else {
                 route?.arrivalGate?.resetEvidence()
@@ -239,9 +264,14 @@ enum SharedRouteCoordinator {
             route?.arrivalGate = gate
             result = gate
             if directory == nil {
-                ArrivalDiagnostics.record("Arrival decision", detail: gate.lastDecision,
-                    context: .arrival(component: "app.arrival", route: old, location: location, gate: gate))
+                diagnostic = (gate.lastDecision,
+                    .arrival(component: "app.arrival", route: old, location: location, gate: gate))
             }
+        }
+        // Do not act on an arrival decision whose evidence could not be committed.
+        guard persisted != nil else { return nil }
+        if let diagnostic {
+            ArrivalDiagnostics.record("Arrival decision", detail: diagnostic.0, context: diagnostic.1)
         }
         return result
     }
@@ -308,7 +338,12 @@ enum SharedRouteCoordinator {
         transaction(directory: directory) { route in
             guard let old = route, old.revision == expectedRevision,
                   old.destinationId == destinationId,
-                  (old.originId == originId || old.temporaryRoute?.originId == originId),
+                  (old.originId == originId || old.temporaryRoute?.originId == originId
+                    || old.journey.map { session in
+                        guard session.isActive(at: now), let url = URL(string: session.deepLink),
+                              let link = DepartureDeepLink(url: url) else { return false }
+                        return link.originId == originId && link.destinationId == destinationId
+                    } == true),
                   originId != destinationId else { return }
             route = Route(originId: destinationId, destinationId: originId,
                           savedOriginId: destinationId, savedDestinationId: originId,
@@ -393,6 +428,9 @@ enum SharedRouteCoordinator {
     }
 
     private static func transaction(directory: URL?, change: (inout Route?) -> Void) -> Route? {
+        var effects: [() -> Void] = []
+        // Run side effects only after both the file coordination and local lock end.
+        defer { effects.forEach { $0() } }
         lock.lock()
         defer { lock.unlock() }
         // Never create per-extension fallbacks: they would become competing route authorities.
@@ -404,49 +442,50 @@ enum SharedRouteCoordinator {
         }
         #endif
         guard let root = directory ?? FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.com.rhome.patconext") else {
-            SharedRoutePersistence.report(.storageUnavailable)
+            effects.append { SharedRoutePersistence.report(.storageUnavailable) }
             return nil
         }
         do {
-            do { try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true) }
-            catch { throw SharedRoutePersistence.Failure.storageUnavailable }
-            let descriptor = open(root.appendingPathComponent("route.lock").path, O_CREAT | O_RDWR, S_IRUSR | S_IWUSR)
-            guard descriptor >= 0 else { throw SharedRoutePersistence.Failure.lockFailed }
-            defer { close(descriptor) }
-            guard flock(descriptor, LOCK_EX) == 0 else { throw SharedRoutePersistence.Failure.lockFailed }
-            defer { flock(descriptor, LOCK_UN) }
-            var route = try SharedRoutePersistence.load(root: root)
-            let previous = route
-            change(&route)
-            JourneyCoordinator.reconcile(previous: previous, next: &route)
-            if route != previous, let route {
-                try SharedRoutePersistence.save(route, previous: previous, root: root)
-                if directory == nil, (route.revision != previous?.revision && route.endsJourneyTracking)
-                    || (route.journey?.termination != nil && route.journey?.termination != previous?.journey?.termination) {
-                    SharedJourneyTracking.end()
+            return try SharedRoutePersistence.withCoordinatedAccess(root: root) {
+                var route = try SharedRoutePersistence.load(root: root) { revision in
+                    effects.append {
+                        ArrivalDiagnostics.record("Route restored from backup", detail: "Recovered revision \(revision); damaged data preserved. Most recent changes may need to be repeated.")
+                        SharedWidgetDiagnostics.record("Route restored from backup", detail: "Recovered revision \(revision)")
+                    }
                 }
-                if directory == nil, route.revision != previous?.revision {
-                    ArrivalDiagnostics.record("Route changed", detail:
-                        "Revision \(previous?.revision ?? 0) -> \(route.revision); "
-                        + "\(previous?.originId ?? "none") to \(previous?.destinationId ?? "none") -> "
-                        + "\(route.originId) to \(route.destinationId); reason: \(route.reason); "
-                        + "temporary station route: \(route.temporaryRoute != nil)",
-                        context: .init(component: "shared.route", journeyID: route.journey?.key ?? previous?.journey?.key,
-                            routeRevision: route.revision, decision: .committed))
+                let previous = route
+                change(&route)
+                JourneyCoordinator.reconcile(previous: previous, next: &route)
+                if route != previous, let route {
+                    try SharedRoutePersistence.save(route, previous: previous, root: root)
+                    if directory == nil, (route.revision != previous?.revision && route.endsJourneyTracking)
+                        || (route.journey?.termination != nil && route.journey?.termination != previous?.journey?.termination) {
+                        effects.append { SharedJourneyTracking.end() }
+                    }
+                    if directory == nil, route.revision != previous?.revision {
+                        effects.append { ArrivalDiagnostics.record("Route changed", detail:
+                            "Revision \(previous?.revision ?? 0) -> \(route.revision); "
+                            + "\(previous?.originId ?? "none") to \(previous?.destinationId ?? "none") -> "
+                            + "\(route.originId) to \(route.destinationId); reason: \(route.reason); "
+                            + "temporary station route: \(route.temporaryRoute != nil)",
+                            context: .init(component: "shared.route", journeyID: route.journey?.key ?? previous?.journey?.key,
+                                routeRevision: route.revision, decision: .committed)) }
+                    }
+                    if directory == nil, route.revision != previous?.revision
+                        || route.blockedArrivalDestinationId != previous?.blockedArrivalDestinationId {
+                        effects.append { SharedWidgetDiagnostics.record("Route decision", detail:
+                            "Revision \(route.revision): \(route.originId) to \(route.destinationId); \(route.reason); "
+                            + (route.blockedArrivalDestinationId.map { "arrival suppressed at \($0) until departure" }
+                                ?? "arrival not suppressed"),
+                            context: .init(component: "shared.route", journeyID: route.journey?.key ?? previous?.journey?.key,
+                                routeRevision: route.revision, decision: .committed)) }
+                    }
                 }
-                if directory == nil, route.revision != previous?.revision
-                    || route.blockedArrivalDestinationId != previous?.blockedArrivalDestinationId {
-                    SharedWidgetDiagnostics.record("Route decision", detail:
-                        "Revision \(route.revision): \(route.originId) to \(route.destinationId); \(route.reason); "
-                        + (route.blockedArrivalDestinationId.map { "arrival suppressed at \($0) until departure" }
-                            ?? "arrival not suppressed"),
-                        context: .init(component: "shared.route", journeyID: route.journey?.key ?? previous?.journey?.key,
-                            routeRevision: route.revision, decision: .committed))
-                }
+                return route
             }
-            return route
         } catch {
-            SharedRoutePersistence.report((error as? SharedRoutePersistence.Failure) ?? .writeFailed)
+            let failure = (error as? SharedRoutePersistence.Failure) ?? .writeFailed
+            effects.append { SharedRoutePersistence.report(failure) }
             return nil
         }
     }

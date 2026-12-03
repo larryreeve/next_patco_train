@@ -58,7 +58,8 @@ Release status:
 - The `version-1.2` release baseline was merged into `main` through GitHub PR #2. Preserve that branch at version `1.2.0`, build `3`.
 - Apple approved and publicly released version `1.3`, as confirmed by the app owner. The release configuration is `1.3.0 (4)` on `version-1.3`.
 - Version 1.3 was merged into `main` through PR #3 and tagged `v1.3.0`. Preserve that tag and the released assets.
-- Development continues on `version-1.4`, branched from the merged 1.3 release, with initial configuration `1.4.0 (5)`.
+- Development continues on `version-1.4`, branched from the merged 1.3 release. The current candidate is `1.4.0 (112)`.
+- Build 112 was uploaded on December 2, 2026. App Store Connect subsequently showed `Ready to Submit` in TestFlight. The 1.4.0 Distribution page still showed no selectable build in the owner's latest screenshots; review submission, approval, and public release are not confirmed. Do not tag this candidate as a released version or replace the 1.3 baseline.
 
 Current marketing version:
 
@@ -362,9 +363,9 @@ Special schedules:
 
 - Detect active PATCO special schedules from PATCO website/PDF source.
 - Recognize schedule links whose date is followed by an event description, and preserve skipped-station markers in PDF timetable rows so early or limited-stop trips are not dropped or assigned to the wrong stations.
-- Assign PDF trips using explicit direction headings and page geometry, including side-by-side direction tables and page continuations. Reject ambiguous or incomplete tables; parser version 3 invalidates older parsed caches for reprocessing.
+- Assign PDF trips using explicit direction headings and page geometry, including side-by-side direction tables, merged extracted heading lines, and page continuations. Validate station alignment, direction, and time ordering; reject ambiguous or incomplete tables rather than silently applying them. Parser version 5 invalidates older parsed caches for reprocessing. No parser guarantees compatibility with every future PATCO template.
 - Load cached special schedules immediately so departure rendering does not wait for PATCO's website or PDF processing.
-- Coordinate the app, widget, and Siri through shared App Group last-check timestamps per service date and check PATCO at most once per hour for each selected date.
+- Coordinate the app, widget, and Siri through an atomic App Group snapshot with per-service-date checks, retries, and retained schedules. Automatic checks use a 15-minute interval for today's app view and a one-hour interval for widgets and other dates. A failure for tomorrow must not discard a valid schedule for today.
 - Permit a new check immediately when the PATCO calendar day changes, regardless of the hourly limit.
 - Fetch the schedule webpage once per check and use it to resolve special schedules for today and tomorrow.
 - Download a special schedule PDF only when one applies to the requested service dates.
@@ -380,9 +381,11 @@ Special schedules:
 Offline/cache behavior:
 
 - Cache parsed special schedule data.
-- If special schedule refresh fails but cached active schedule exists, show:
-  - `Using cached schedule.`
-- Do not show this warning after a successful refresh.
+- Retain a usable special schedule when a later check fails. In widgets, keep the `Special schedule` header without adding an age-only warning for that retained schedule.
+- If a PDF is known to have failed and no usable schedule remains for the displayed service day, widgets show `Special schedule not applied` with `Check PATCO's PDF for train times`; the link opens the recorded source PDF directly.
+- Evaluate widget warnings against the displayed departure's service date. Yesterday's missing or stale verification must not warn about today's service. Overnight departures can still refer to yesterday's service date.
+- Without a usable special schedule or a recorded PDF failure, missing verification or verification at least three hours old can still show `A special schedule may apply` with the official schedules-page link. Do not describe this fallback as a confirmed parser failure.
+- Diagnostics record download/parsing stage, source PDF, available page/direction/row/station context, parser reader/fingerprint, and whether older data was retained. Provide a force-download-and-reparse action that bypasses cached results.
 
 Manual refresh:
 
@@ -715,18 +718,33 @@ Current filename convention:
 - Investigate timely automatic widget location delivery separately from cache duration. Prebuilt entries do not run location requests, and requested provider reloads are not guaranteed timers. Do not describe a longer cache window as a fix for delayed execution.
 - Automatic underground arrival remains best-effort; use manual Home Screen route reversal when location uncertainty prevents confirmation. Any future automatic inference must be validated against premature reversal and neighboring-station ambiguity.
 
-### 1.4 Development Baseline
+### 1.4 Candidate Scope
 
 - Start from released version 1.3, preserving App Group identifiers, bundle identifiers, widget kinds, saved routes, and migration behavior.
-- No new user-facing changes are included in the initial 1.4 baseline. Define the feature scope before drafting final release notes or replacing screenshots.
-- Keep 1.3 metadata and screenshots unchanged as historical assets. Prepare separate 1.4 assets once the release scope is finalized.
-- This is development preparation only; version 1.4 has not been archived, uploaded, submitted, or released.
+- Prioritize the special-schedule PDF compatibility fix affecting 1.3 and earlier, with per-day failure isolation, cache recovery, and actionable diagnostics.
+- Keep 1.3 metadata and screenshots unchanged as historical assets. Candidate metadata and screenshots are under `AppStoreData/Version-1.4.0`.
+- Include refreshed station information, feedback, last-train planning/reminders, trip presentation, and widget refresh reliability. Required-upgrade policy is channel-specific and currently disabled for both App Store and TestFlight; publishing source does not enable enforcement.
+- Bluetooth station detection and survey code are retained for a later release, but are unavailable in 1.4. Do not define `PATCO_BLUETOOTH_ENABLED`: exclude CoreBluetooth API usage at compile time, hide Bluetooth UI, and never request Bluetooth permission, including when tracking starts. Future survey work retains the 50,000-event capture limit.
+- Build 112 is uploaded, not a confirmed public release. Uploading a build or pushing this branch does not submit it for App Review.
+
+### 1.4 Widget Interaction and Verification
+
+- Each action provides progress feedback only on its own control and restores the control when work completes. Do not couple all three buttons' feedback to a global animation.
+- Bound manual-refresh work and preserve useful cached departures and travel guidance on timeout. Publish guidance before optional PDF verification; defer that check to provider refresh rather than extending an interactive action.
+- Reverse committed route and cached schedule data without waiting for fresh GPS or network work. Use short interactive timelines and a 30-minute interactive cache lifetime; this is not permission to treat location or Maps estimates as fresh for 30 minutes.
+- Keep reachability freshness independent of special-schedule verification. Location unavailable must not masquerade as an invitation to refresh already-available guidance.
+- Build 111 passed 246 core tests and 52 UI tests each on iOS 27.0 and iOS 18.5. Its older-simulator suite required a clean test rebuild; retain the failed attempt and subsequent passing evidence in `Tests/release/BUILD_111_RESULTS.md`.
+- Build 112's warning changes passed 247 core tests, with one optional live-network test skipped, plus app/widget Release build and signed archive checks. The full UI matrix was not rerun for 112. Both archived binaries were checked for absent Bluetooth API references.
+- December 2 and 3 PDFs were downloaded, parsed, and verified as applied during build 111 checks. These observations are dated test evidence, not a guarantee about later website changes.
+- Physical 1.3-to-1.4 upgrade preservation, real-device WidgetKit delivery, iOS 17 runtime coverage, and final distribution-build QA remain separate release checks.
 
 ### 1.4 Trip Tracking Experience
 
 - During active tracking, automatically frame the train and nearby stops rather than the entire route. Include the adjacent passed and upcoming stations, display their names, and enlarge station markers. Manual pan/zoom pauses camera following; the `Follow train` icon restores it. Untracked trips retain the route overview.
 - Keep pre-trip guidance compact: one leave-by/travel-duration line, with the detailed timing breakdown in a collapsed `Travel details` disclosure. During travel, show next-stop and estimate context within the time summary instead of adding another status section.
-- Use one compact `Tracking trip` row with a `Trip options` overflow menu containing `Stop tracking`. Place the smaller Lock Screen toggle directly below it. Do not repeat the scheduled departure under the tracking controls.
+- Use a `Track trip progress` toggle and a separate `Show on Lock Screen` toggle. Keep their position stable through tracking changes and large-text layouts.
+- Present `Estimated arrival` and `Scheduled arrival` as aligned, readable rows rather than a giant estimate and small comparison text. Keep the selected-train context explicit; when tracking a different train, do not label a mismatch with that selected timetable as evidence of actual early/late operation.
+- Label speed as estimated and withhold speed, including stopped status, before evidence indicates departure from the origin. Prevent user-location and train annotations from obscuring each other.
 - Provide explicit `Track this trip` and `Stop tracking` actions independent of the `Show on Lock Screen` toggle. Tracking does not require Live Activities to be enabled. Hiding the Lock Screen display retains trip progress; stopping tracking cancels the session and removes its Live Activity without reversing the route.
 - Permit starting after scheduled departure until the existing journey-expiration deadline. Do not infer boarding or actual departure from the timetable. Completed trips cannot be restarted; cancelled trips can restart only through an explicit user action, not a background callback.
 - Place a journey-status summary immediately after the scheduled/estimated times, before tracking controls and the map. Distinguish scheduled, tracking, stopped, and completed states. Keep location quality separate from tracking state, showing the last detected or estimated station and observation age.
@@ -780,7 +798,7 @@ and retains its result bundle. The ride replay reconstructs missing coordinates
 and is not ground-truth location validation; physical-device checks below still apply.
 
 1. Confirm every app and widget target uses `MARKETING_VERSION = 1.4.0`.
-2. Set `CURRENT_PROJECT_VERSION` to an unused App Store Connect build number. The initial development value is `5`; verify availability before uploading and increase it for subsequent uploads.
+2. Set `CURRENT_PROJECT_VERSION` to an unused App Store Connect build number. Current uploaded candidate: `112`; verify availability and increment for the next upload.
 3. Perform release QA on a physical device or TestFlight build. Cover special schedules, future-date planning, location permission states, current-station departures, walking and driving catch guidance, destination-arrival route reversal, Home Screen and Lock Screen widgets, and Lock Screen Live Activities.
    - Include repeated destination changes back to the original destination, return-trip tracking, permission revocation while the app is closed, uncertain underground fixes with neighboring-station ambiguity, foreground and locked-screen route reversal without notifications, delayed widget reloads across midnight, poor connectivity, and Live Activity expiration. These background/device scenarios remain release QA requirements; simulator compilation and command-line checks do not establish their behavior. Use the arrival and widget logs for physical-device validation.
 4. Create the iOS `1.4.0` version in App Store Connect and update the subtitle, promotional text, description, keywords, What’s New text, screenshots, support URL, privacy policy, age rating, availability, and App Review contact information.

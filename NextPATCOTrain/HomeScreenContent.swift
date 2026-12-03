@@ -4,6 +4,7 @@ import SwiftUI
 
 struct HomeScreenContent: View {
     @Bindable var model: HomeScreenModel
+    @State private var showsLastTrain = false
 
     var body: some View {
         NavigationStack {
@@ -28,6 +29,7 @@ struct HomeScreenContent: View {
                         alertBox
                     }
                     HomeDeparturesSection(model: model)
+                        .environment(\.colorScheme, .light)
                 }
                 .padding()
                 .padding(.bottom, 16)
@@ -35,7 +37,7 @@ struct HomeScreenContent: View {
                 }
                 .scrollIndicators(.visible)
                 .refreshable {
-                    await model.refreshAll(forceSpecialScheduleRefresh: true)
+                    await model.refreshAll(forceSpecialScheduleRefresh: true, forceLocationRefresh: true)
                 }
 
             }
@@ -117,7 +119,7 @@ struct HomeScreenContent: View {
                     locationProvider: model.locationProvider, tripProgress: model.tripProgress,
                     catchStatusAt: { date in
                     model.reachability.catchStatus(for: departure, at: date)
-                }, onArrived: { model.route.confirmTripArrival(departure) }) {
+                }, onArrived: { await model.route.confirmTripArrival(departure) }) {
                     model.selectedDeparture = nil
                 }
                 .presentationDetents([.large])
@@ -125,10 +127,17 @@ struct HomeScreenContent: View {
             .sheet(isPresented: $model.isShowingScheduleDatePicker) {
                 scheduleDatePickerSheet
             }
+            .sheet(isPresented: $showsLastTrain, onDismiss: { model.applyCachedSpecialSchedules(); model.refreshDepartures() }) {
+                if let originID = model.route.originId, let destinationID = model.route.destinationId {
+                    LastTrainHomeView(schedule: model.schedule, originID: originID, destinationID: destinationID)
+                }
+            }
             .sheet(isPresented: $model.isShowingAbout) {
                 AboutView(
                     savedRouteStore: model.savedRouteStore,
                     stations: model.schedule.store.stations,
+                    locationProvider: model.locationProvider,
+                    openStationDirections: { model.openDirections(to: $0, mode: $1) },
                     locationAuthorizationStatus: model.locationProvider.authorizationStatus,
                     scheduleFeedEndDate: model.schedule.store.scheduleFeedEndDate,
                     scheduleFeedVersion: model.schedule.store.scheduleFeedVersion,
@@ -142,7 +151,7 @@ struct HomeScreenContent: View {
                         model.inAppBrowserURL = BrowserURL(url: url)
                     }
                 )
-                    .presentationDetents([.fraction(0.75)])
+                    .presentationDetents([.large])
             }
             .sheet(item: $model.inAppBrowserURL) { browserURL in
                 SafariView(url: browserURL.url)
@@ -158,6 +167,7 @@ struct HomeScreenContent: View {
             originId: model.route.originId, destinationId: model.route.destinationId, isRouteExpanded: $model.route.isRouteExpanded,
             routeSummary: model.routeSummary, routeDetailSummary: model.routeDetailSummary,
             currentStationName: model.route.currentStationName,
+            showLastTrain: { showsLastTrain = true },
             reverseRoute: { model.route.swapStations(saveRoute: true) },
             selectRoute: { model.route.selectRoute(originId: $0, destinationId: $1, destinationOnly: $2) }) {
                 locationControl
@@ -188,7 +198,7 @@ struct HomeScreenContent: View {
                 isUsingTemporaryStationRoute: model.route.isUsingTemporaryStationRoute,
                 originId: model.route.originId, destinationId: model.route.destinationId,
                 originStation: model.route.selectedStation(model.route.originId), savedStartingStationName: model.route.savedStartingStationName,
-                refresh: { Task { await model.refreshAll() } },
+                refresh: { Task { await model.refreshAll(forceLocationRefresh: true) } },
                 restoreSavedRoute: {
                     model.routePreferences.saveManualStationSelection(stationId: station.id)
                     model.route.restoreRouteAfterLeavingStation()
@@ -269,7 +279,17 @@ struct HomeScreenContent: View {
 
     @ViewBuilder
     private var statusBanners: some View {
-        if let selectedSpecialSchedule = model.schedule.store.specialSchedule(on: model.departures.first?.serviceDate ?? model.schedule.selectedScheduleDate) {
+        let date = model.departures.first?.departureDate ?? model.schedule.selectedScheduleDate
+        let selectedSpecialSchedule = model.schedule.store.specialSchedule(on: date)
+        let _ = model.schedule.specialSchedules.resultRevision
+        let snapshot = SharedSpecialScheduleCache.snapshot()
+        let serviceDate = selectedSpecialSchedule?.serviceDate ?? model.schedule.selectedScheduleDate
+        if snapshot.hasFailedPDF(for: serviceDate),
+           let sourceURL = snapshot.days[SpecialScheduleSnapshot.key(serviceDate)]?.lastCheck?.sourceURL ?? selectedSpecialSchedule?.sourceURL {
+            HomeSpecialScheduleFailureBanner(retained: selectedSpecialSchedule != nil) {
+                model.inAppBrowserURL = BrowserURL(url: sourceURL)
+            }
+        } else if let selectedSpecialSchedule {
             specialScheduleBanner(selectedSpecialSchedule)
         }
     }
@@ -337,10 +357,23 @@ struct HomeScreenContent: View {
     }
 
     private var liveTripShortcut: some View {
-        let _ = model.liveTripRevision
+        HomeTripShortcut(model: model, tripProgress: model.tripProgress)
+    }
+
+}
+
+private struct HomeTripShortcut: View {
+    @Bindable var model: HomeScreenModel
+    @ObservedObject var tripProgress: TripProgressStore
+
+    var body: some View {
+        // Capture published state outside the timeline so start/cancel redraws
+        // immediately instead of waiting for the next periodic tick.
+        let journey = tripProgress.session
         return LiveTimeline(interval: 30) { now in
-            let activity = PATCOLiveActivityStarter.currentTripActivity(now: now)
-            let session = SharedRouteCoordinator.current()?.journey.flatMap { $0.isActive(at: now) ? $0 : nil }
+            let session = journey.flatMap { $0.isActive(at: now) ? $0 : nil }
+            // A schedule-only display remains accessible after tracking stops.
+            let activity = session == nil ? PATCOLiveActivityStarter.currentTripActivity(now: now) : nil
             if let arrival = session?.arrival ?? activity?.content.state.arrivalDate,
                let url = URL(string: session?.deepLink ?? activity?.attributes.deepLinkURLString ?? "") {
                     Button {
@@ -367,6 +400,7 @@ struct HomeScreenContent: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityIdentifier("home.trip.shortcut")
                 .task(id: activity?.id) {
                     guard let activity else { return }
                     for await _ in activity.activityStateUpdates {
@@ -376,6 +410,7 @@ struct HomeScreenContent: View {
                 }
             }
         }
+        .id(model.liveTripRevision)
     }
 
 }

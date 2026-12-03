@@ -7,6 +7,48 @@ import SwiftUI
 /// remains authoritative for durable journey state and revision-checked commits.
 @MainActor @Observable
 final class HomeRouteController {
+    private let actions = MainActorSerialActions()
+    private var publishPending = false
+    private var persistedRoute: SharedRouteCoordinator.Route?
+
+    func applyNearestStation(_ location: CLLocation?, expectedRevision: Int? = nil) {
+        let revision = expectedRevision ?? sharedRouteRevision
+        actions.submit { await self.applyNearestStationNow(location, expectedRevision: revision) }
+    }
+    func completeDestinationArrivalIfNeeded(station: Station? = nil, location: CLLocation? = nil,
+                                           expectedDestinationId: Station.ID? = nil) {
+        actions.submit { _ = await self.completeDestinationArrivalIfNeededNow(station: station,
+            location: location, expectedDestinationId: expectedDestinationId) }
+    }
+    func confirmTripArrival(_ departure: Departure) async {
+        await actions.submit { await self.confirmTripArrivalNow(departure) }.value
+    }
+    func publishAppRoute() {
+        guard !publishPending else { return }
+        publishPending = true
+        actions.submit {
+            await self.publishAppRouteNow()
+            self.publishPending = false
+        }
+    }
+    func selectRoute(originId: Station.ID?, destinationId: Station.ID?, destinationOnly: Bool = false) {
+        actions.submit { await self.selectRouteNow(originId: originId, destinationId: destinationId,
+            destinationOnly: destinationOnly) }
+    }
+    func useCurrentStationAsTemporaryOrigin(_ stationId: Station.ID,
+        destinationId: Station.ID? = nil, automatic: Bool = false) {
+        actions.submit { await self.useCurrentStationAsTemporaryOriginNow(stationId,
+            destinationId: destinationId, automatic: automatic) }
+    }
+    func restoreRouteAfterLeavingStation(departureLocation: CLLocation? = nil) {
+        actions.submit { await self.restoreRouteAfterLeavingStationNow(departureLocation: departureLocation) }
+    }
+    func clearExpiredStationSelection() {
+        actions.submit { await self.clearExpiredStationSelectionNow() }
+    }
+    func swapStations(saveRoute: Bool = false) {
+        actions.submit { await self.swapStationsNow(saveRoute: saveRoute) }
+    }
     private(set) var originId: Station.ID?
     private(set) var destinationId: Station.ID?
     private(set) var sharedRouteRevision: Int?
@@ -21,7 +63,9 @@ final class HomeRouteController {
     private var temporaryRoute: SharedRouteCoordinator.TemporaryRoute?
     var isRouteExpanded: Bool = false
     private var stationEvidence = JourneyStationEvidence()
-    private let journeyArrivals = JourneyArrivalController()
+    private var lastPreciseStationAt: Date?
+    private var lastPreciseStationId: Station.ID?
+    private var automaticSelectionStationId: Station.ID?
     let schedule: HomeScheduleController
     let locationProvider: LocationProvider
     let savedRouteStore: SavedRouteStore
@@ -74,16 +118,21 @@ final class HomeRouteController {
         }
     }
 
-    func applyNearestStation(_ location: CLLocation?) {
+    private func applyNearestStationNow(_ location: CLLocation?, expectedRevision: Int? = nil) async {
+        let stations = scheduleStore.stations
         // Planning a future day must not mutate the route based on today's location.
         guard isViewingToday else { return }
-        publishAppRoute()
+        await publishAppRouteNow()
+        guard isViewingToday else { return }
+        guard expectedRevision == nil || expectedRevision == sharedRouteRevision else { return }
         guard let location else {
             stationEvidence.underground = UndergroundDepartureEvidence()
-            clearExpiredStationSelection()
+            await clearExpiredStationSelectionNow()
             if let revision = sharedRouteRevision {
-                _ = SharedRouteCoordinator.checkArrival(expectedRevision: revision, location: nil, stations: scheduleStore.stations)
-                _ = SharedRouteCoordinator.recoverReturnDirection(expectedRevision: revision, location: nil, stations: scheduleStore.stations)
+                await SharedStorageExecutor.run {
+                    _ = SharedRouteCoordinator.checkArrival(expectedRevision: revision, location: nil, stations: stations)
+                    _ = SharedRouteCoordinator.recoverReturnDirection(expectedRevision: revision, location: nil, stations: stations)
+                }
             }
             currentStation = nil
             return
@@ -95,16 +144,16 @@ final class HomeRouteController {
             ArrivalDiagnostics.record("Current station pending",
                 detail: "\(nearbyStation.name): \(stationEvidence.precise.diagnosticDescription(for: location))")
         }
-        SharedRouteCoordinator.observeDeparture(location: location, stations: scheduleStore.stations)
+        await SharedStorageExecutor.run { SharedRouteCoordinator.observeDeparture(location: location, stations: stations) }
         // Arrival confirmation has its own uncertainty policy, independent of travel guidance.
-        if completeDestinationArrivalIfNeeded(station: station, location: location) {
+        if await completeDestinationArrivalIfNeededNow(station: station, location: location) {
             return
         }
         if let revision = sharedRouteRevision,
-           let recovered = SharedRouteCoordinator.recoverReturnDirection(expectedRevision: revision,
-                location: location, stations: scheduleStore.stations),
-           recovered.revision == revision + 1 {
-            publishAppRoute()
+           let recovered = await SharedStorageExecutor.run({ SharedRouteCoordinator.recoverReturnDirection(expectedRevision: revision,
+                location: location, stations: stations) }),
+           recovered.revision == revision + 1, recovered.event == .recovery {
+            await publishAppRouteNow()
             routePreferences.clearTemporary()
             routePreferences.clearManualStationSelection()
             routePreferences.saveJourneyDirection(destinationId: recovered.destinationId)
@@ -122,7 +171,7 @@ final class HomeRouteController {
         if let inferred, let inferredStation = selectedStation(inferred),
                routePreferences.manuallySelectedAtStationId() == nil {
                 if inferred != originId {
-                    useCurrentStationAsTemporaryOrigin(inferred, destinationId: destinationId, automatic: true)
+                    await useCurrentStationAsTemporaryOriginNow(inferred, destinationId: destinationId, automatic: true)
                     if originId == inferred {
                         ArrivalDiagnostics.record("Temporary station estimated", detail: "\(inferredStation.name): repeated underground readings; destination arrival not confirmed",
                             context: .init(component: "app.station", journeyID: tripProgress.session?.key,
@@ -145,7 +194,19 @@ final class HomeRouteController {
            location.distance(from: origin.location) <= LocationGuidancePolicy.stationRadiusMeters {
             return
         }
-        if station == nil { clearExpiredStationSelection() }
+        if let station {
+            lastPreciseStationAt = location.timestamp
+            lastPreciseStationId = station.id
+        }
+        if station == nil {
+            let retainSelection = isUsingTemporaryStationRoute && automaticSelectionStationId == originId
+                && lastPreciseStationId == originId
+                && selectedStation(originId).map {
+                    TemporaryStationSelectionPolicy.shouldRetain(location: location,
+                        station: $0.location, lastConfirmedAt: lastPreciseStationAt)
+                } == true
+            if !retainSelection { await clearExpiredStationSelectionNow() }
+        }
         estimatedStationAt = nil
         guard LocationGuidancePolicy.isUsable(location, maxAge: 30) else {
             let age = Date().timeIntervalSince(location.timestamp)
@@ -166,10 +227,10 @@ final class HomeRouteController {
             departedArrivalStation = true
         }
         let explicitTrip = selectedStation(destinationId).map {
-            PATCOLiveActivityStarter.hasCurrentTrip(to: $0.name)
+            PATCOLiveActivityStarter.hasCurrentTrip(to: $0.name, tripProgress: tripProgress)
         } == true
         if isViewingToday, isActive(),
-           SharedRouteCoordinator.current()?.journey?.suppressesAutomaticTracking(originId: originId, destinationId: destinationId) != true,
+           tripProgress.session?.suppressesAutomaticTracking(originId: originId, destinationId: destinationId) != true,
            originId != destinationId, originId != nil, destinationId != nil,
            JourneyTrackingPolicy.shouldBegin(atOrigin: nearbyStation?.id == originId,
                arrivalSuppressed: completedArrivalLocation != nil,
@@ -199,7 +260,7 @@ final class HomeRouteController {
         if isUsingTemporaryStationRoute {
             if let temporaryOrigin = selectedStation(originId),
                LocationGuidancePolicy.hasLeftStation(location, station: temporaryOrigin.location) {
-                restoreRouteAfterLeavingStation(departureLocation: location)
+                await restoreRouteAfterLeavingStationNow(departureLocation: location)
             } else {
                 nearestRouteStationName = selectedStation(originId)?.name
                 return
@@ -212,7 +273,7 @@ final class HomeRouteController {
             if station.id == originId, let destinationId {
                 routePreferences.saveJourneyDirection(destinationId: destinationId)
             } else if station.id != destinationId {
-                useCurrentStationAsTemporaryOrigin(
+                await useCurrentStationAsTemporaryOriginNow(
                     station.id,
                     destinationId: destinationId ?? routePreferences.journeyDestinationId(),
                     automatic: true
@@ -236,11 +297,11 @@ final class HomeRouteController {
     }
 
     @discardableResult
-    func completeDestinationArrivalIfNeeded(
+    private func completeDestinationArrivalIfNeededNow(
         station: Station? = nil,
         location: CLLocation? = nil,
         expectedDestinationId: Station.ID? = nil
-    ) -> Bool {
+    ) async -> Bool {
         guard isViewingToday,
               let location = location ?? locationProvider.currentLocation else {
             return false
@@ -251,10 +312,14 @@ final class HomeRouteController {
         let session = tripProgress.session
         let expectedArrival = session?.isActive() == true
             && session?.destinationName == selectedStation(destinationId)?.name ? session?.arrival : nil
+        let stations = scheduleStore.stations
+        let revision = sharedRouteRevision
         guard self.destinationId == destinationId,
-              let completion = journeyArrivals.evaluate(location: location, stations: scheduleStore.stations,
-                station: station, destinationId: destinationId, revision: sharedRouteRevision,
-                expectedArrival: expectedArrival, isViewingToday: isViewingToday) else { return false }
+              let completion = await SharedStorageExecutor.run({
+                JourneyArrivalController().evaluate(location: location, stations: stations,
+                    station: station, destinationId: destinationId, revision: revision,
+                    expectedArrival: expectedArrival, isViewingToday: true)
+              }) else { return false }
         presentDestinationArrival(completion)
         return true
     }
@@ -282,13 +347,13 @@ final class HomeRouteController {
         showArrivalAnnouncement(at: arrivalStation, returningTo: returnStation, inferredArrival: completion.inferred)
     }
 
-    func confirmTripArrival(_ departure: Departure) {
-        guard TripTrackingController.confirmArrival(departure: departure, locationProvider: locationProvider, tripProgress: tripProgress) != nil else { return }
+    private func confirmTripArrivalNow(_ departure: Departure) async {
+        guard await TripTrackingController.confirmArrival(departure: departure, locationProvider: locationProvider, tripProgress: tripProgress) != nil else { return }
         routePreferences.clearTemporary()
         routePreferences.clearManualStationSelection()
         routePreferences.saveJourneyDirection(destinationId: departure.origin.id)
         completedArrivalLocation = departure.destination.location
-        publishAppRoute()
+        await publishAppRouteNow()
         refreshDepartures()
         requestWidgetReload(reason: "User confirmed trip arrival", force: true)
         showArrivalAnnouncement(at: departure.destination, returningTo: departure.origin)
@@ -314,7 +379,7 @@ final class HomeRouteController {
     }
 
     private func savedRouteEndpoints() -> (origin: Station, destination: Station)? {
-        if let savedRoute = routePreferences.savedRoute(),
+        if let savedRoute = persistedRoute.map({ (originId: $0.savedOriginId, destinationId: $0.savedDestinationId) }) ?? routePreferences.cachedRoute(),
            let savedOrigin = selectedStation(savedRoute.originId),
            let savedDestination = selectedStation(savedRoute.destinationId),
            savedOrigin != savedDestination {
@@ -340,27 +405,32 @@ final class HomeRouteController {
         return Array(scheduleStore.stations[bounds])
     }
 
-    func publishAppRoute() {
-        tripProgress.synchronize()
+    private func publishAppRouteNow() async {
+        await tripProgress.synchronize()
         guard isViewingToday, let originId, let destinationId else { return }
-        guard let route = SharedRouteCoordinator.routeForApp(defaultOriginId: originId,
-                                                             defaultDestinationId: destinationId) else { return }
+        guard let route = await SharedStorageExecutor.run({ SharedRouteCoordinator.routeForApp(defaultOriginId: originId,
+                                                             defaultDestinationId: destinationId) }) else { return }
+        guard isViewingToday else { return }
+        persistedRoute = route
         locationProvider.reconcileSharedRoute(route, previousRevision: sharedRouteRevision)
         temporaryRoute = route.temporaryRoute
         if route.originId != originId || route.destinationId != destinationId {
             self.originId = route.originId
             self.destinationId = route.destinationId
         }
-        let changed = sharedRouteRevision != route.revision
-        if changed {
-            if route.completesJourney {
-                completedArrivalLocation = selectedStation(route.originId)?.location
-                if let station = selectedStation(route.originId) {
-                    tripProgress.complete(arrivingAt: station.name)
+        let transition = HomeRouteTransition(previousRevision: sharedRouteRevision, route: route)
+        if transition.changed {
+            lastPreciseStationAt = nil
+            lastPreciseStationId = nil
+            automaticSelectionStationId = nil
+            if let stationId = transition.completedStationId {
+                completedArrivalLocation = selectedStation(stationId)?.location
+                if let station = selectedStation(stationId) {
+                    await tripProgress.complete(arrivingAt: station.name)
                     Task { await PATCOLiveActivityStarter.endActivities(arrivingAt: station.name, tripProgress: tripProgress) }
                 }
             }
-            if !route.event.isTemporary {
+            if transition.clearsUndergroundEvidence {
                 stationEvidence.underground = UndergroundDepartureEvidence()
             }
             estimatedStationAt = nil
@@ -375,28 +445,35 @@ final class HomeRouteController {
                                      appliedSpecialSchedules: diagnosticSpecialSchedule.map {
                                          ["\($0.title) (\($0.serviceDate.formatted(date: .abbreviated, time: .omitted)))"]
                                      } ?? [])
-        if changed {
+        if transition.changed {
             SharedWidgetDiagnostics.record("App shared route", detail: "Revision \(route.revision): \(route.originId) to \(route.destinationId); \(route.reason)")
             requestWidgetReload(reason: "App route synchronized", force: true)
+            refreshDepartures()
         }
     }
 
-    func selectRoute(originId: Station.ID?, destinationId: Station.ID?, destinationOnly: Bool = false) {
+    private func selectRouteNow(originId: Station.ID?, destinationId: Station.ID?, destinationOnly: Bool = false) async {
+        let previous = (self.originId, self.destinationId, temporaryRoute)
         self.originId = originId
         self.destinationId = destinationId
-        routeSelectionChanged(saveRoute: true, destinationOnly: destinationOnly)
+        if !(await routeSelectionChangedNow(saveRoute: true, destinationOnly: destinationOnly)) {
+            self.originId = previous.0
+            self.destinationId = previous.1
+            temporaryRoute = previous.2
+            refreshDepartures()
+        }
     }
 
     func resetArrivalSuppression() { completedArrivalLocation = nil }
 
-    private func routeSelectionChanged(saveRoute: Bool = false, destinationOnly: Bool = false) {
+    private func routeSelectionChangedNow(saveRoute: Bool = false, destinationOnly: Bool = false) async -> Bool {
         if saveRoute {
             nearestStationMessage = nil
             if destinationOnly, let originalOrigin = temporaryRoute?.originId {
                 originId = originalOrigin
             }
+            guard await saveSelectedRouteNow() else { return false }
             clearTemporaryStationRoute()
-            saveSelectedRoute()
             if let destinationId, originId != destinationId {
                 routePreferences.saveJourneyDirection(destinationId: destinationId)
                 if let location = locationProvider.currentLocation ?? SharedCurrentLocationCache.location(),
@@ -407,9 +484,11 @@ final class HomeRouteController {
                 }
             }
         }
-        applyNearestStation(
+        await applyNearestStationNow(
             locationProvider.currentLocation ?? SharedCurrentLocationCache.location()
         )
+        refreshDepartures()
+        return true
     }
 
     var isUsingTemporaryStationRoute: Bool {
@@ -420,12 +499,12 @@ final class HomeRouteController {
         selectedStation(temporaryRoute?.originId)?.name ?? "saved starting location"
     }
 
-    func useCurrentStationAsTemporaryOrigin(
+    private func useCurrentStationAsTemporaryOriginNow(
         _ stationId: Station.ID,
         destinationId preferredDestinationId: Station.ID? = nil,
         automatic: Bool = false
-    ) {
-        publishAppRoute()
+    ) async {
+        await publishAppRouteNow()
         guard let originId,
               let destinationId else {
             return
@@ -434,12 +513,15 @@ final class HomeRouteController {
         guard stationId != temporaryDestinationId else { return }
 
         if isViewingToday {
+            let stations = scheduleStore.stations
+            let selectionLocation = locationProvider.currentLocation
             guard let revision = sharedRouteRevision,
-                  let route = SharedRouteCoordinator.selectStationDepartures(
+                  let route = await SharedStorageExecutor.run({ SharedRouteCoordinator.selectStationDepartures(
                     expectedRevision: revision, originId: stationId, destinationId: temporaryDestinationId,
-                    stations: scheduleStore.stations, selectionLocation: locationProvider.currentLocation,
-                    automatic: automatic),
-                  route.revision == revision + 1 else {
+                    stations: stations, selectionLocation: selectionLocation,
+                    automatic: automatic) }),
+                  route.revision == revision + 1, route.event == .stationSelection,
+                  route.originId == stationId, route.destinationId == temporaryDestinationId else {
                 refreshDepartures()
                 return
             }
@@ -447,6 +529,7 @@ final class HomeRouteController {
         }
 
         temporaryRoute = .init(originId: originId, destinationId: destinationId, manual: !automatic)
+        automaticSelectionStationId = automatic ? stationId : nil
         self.originId = stationId
         self.destinationId = temporaryDestinationId
         routePreferences.saveTemporary(originId: stationId, destinationId: temporaryDestinationId)
@@ -455,19 +538,21 @@ final class HomeRouteController {
         isRouteExpanded = false
     }
 
-    func restoreRouteAfterLeavingStation(departureLocation: CLLocation? = nil) {
+    private func restoreRouteAfterLeavingStationNow(departureLocation: CLLocation? = nil) async {
         guard let originalOriginId = temporaryRoute?.originId,
               let originalDestinationId = temporaryRoute?.destinationId else {
             return
         }
 
         if isViewingToday {
+            let stations = scheduleStore.stations
             guard let revision = sharedRouteRevision,
-                  let route = SharedRouteCoordinator.restoreStationRoute(expectedRevision: revision,
+                  let route = await SharedStorageExecutor.run({ SharedRouteCoordinator.restoreStationRoute(expectedRevision: revision,
                     departureLocation: departureLocation, requireDeparture: departureLocation != nil,
-                    stations: scheduleStore.stations),
-                  route.revision == revision + 1 else {
-                publishAppRoute()
+                    stations: stations) }),
+                  route.revision == revision + 1, route.event == .stationRestored,
+                  route.originId == originalOriginId, route.destinationId == originalDestinationId else {
+                await publishAppRouteNow()
                 return
             }
             sharedRouteRevision = route.revision
@@ -479,7 +564,9 @@ final class HomeRouteController {
         refreshDepartures()
     }
 
-    func clearExpiredStationSelection() {
+    private func clearExpiredStationSelectionNow() async {
+        lastPreciseStationAt = nil
+        lastPreciseStationId = nil
         estimatedStationAt = nil
         currentStation = nil
         nearestRouteStationName = nil
@@ -487,11 +574,14 @@ final class HomeRouteController {
         // Expiring a temporary selection is not evidence of physical departure or arrival.
         // Use the revision-checked restoration path to preserve saved endpoints and newer choices.
         if isViewingToday, isUsingTemporaryStationRoute {
-            restoreRouteAfterLeavingStation()
+            await restoreRouteAfterLeavingStationNow()
         }
     }
 
     func clearTemporaryStationRoute() {
+        lastPreciseStationAt = nil
+        lastPreciseStationId = nil
+        automaticSelectionStationId = nil
         let hadTemporaryRoute = isUsingTemporaryStationRoute || routePreferences.temporaryRoute() != nil
         temporaryRoute = nil
         routePreferences.clearTemporary()
@@ -504,27 +594,34 @@ final class HomeRouteController {
         LocationGuidancePolicy.detectedStation(location, stations: scheduleStore.stations)
     }
 
-    private func saveSelectedRoute() {
+    private func saveSelectedRouteNow() async -> Bool {
         guard let originId, let destinationId, originId != destinationId else {
-            return
+            return false
         }
 
-        let previousRevision = SharedRouteCoordinator.current()?.revision
-        routePreferences.clearJourneyDirection()
-        routePreferences.save(originId: originId, destinationId: destinationId,
-                                 selectionLocation: locationProvider.currentLocation ?? SharedCurrentLocationCache.location(),
-                                 destinationLocation: selectedStation(destinationId)?.location)
-        if let route = SharedRouteCoordinator.current() {
-            locationProvider.reconcileSharedRoute(route, previousRevision: previousRevision)
-            sharedRouteRevision = route.revision
+        let previousRevision = sharedRouteRevision
+        let selectionLocation = locationProvider.currentLocation ?? SharedCurrentLocationCache.location()
+        let destinationLocation = selectedStation(destinationId)?.location
+        guard let route = await SharedStorageExecutor.run({
+            SharedRouteCoordinator.commit(originId: originId, destinationId: destinationId, manual: true,
+                selectionLocation: selectionLocation, destinationLocation: destinationLocation)
+        }), route.originId == originId, route.destinationId == destinationId else {
+            nearestStationMessage = "Unable to save this route. Please try again."
+            return false
         }
-        tripProgress.synchronize()
+        routePreferences.clearJourneyDirection()
+        routePreferences.cache(originId: originId, destinationId: destinationId)
+        persistedRoute = route
+        locationProvider.reconcileSharedRoute(route, previousRevision: previousRevision)
+        sharedRouteRevision = route.revision
+        await tripProgress.synchronize()
         Task { await PATCOLiveActivityStarter.endExpiredActivities(tripProgress: tripProgress) }
         requestWidgetReload(reason: "Saved route changed", force: true)
+        return true
     }
 
     private func savedOriginId() -> Station.ID? {
-        guard let originId = routePreferences.savedRoute()?.originId,
+        guard let originId = routePreferences.cachedRoute()?.originId,
               selectedStation(originId) != nil else {
             return nil
         }
@@ -533,7 +630,7 @@ final class HomeRouteController {
     }
 
     private func savedDestinationId() -> Station.ID? {
-        guard let destinationId = routePreferences.savedRoute()?.destinationId,
+        guard let destinationId = routePreferences.cachedRoute()?.destinationId,
               selectedStation(destinationId) != nil else {
             return nil
         }
@@ -545,10 +642,16 @@ final class HomeRouteController {
         scheduleStore.stations.first { $0.name == name }
     }
 
-    func swapStations(saveRoute: Bool = false) {
+    private func swapStationsNow(saveRoute: Bool = false) async {
         let oldOrigin = originId
+        let previousTemporary = temporaryRoute
         originId = destinationId
         destinationId = oldOrigin
-        routeSelectionChanged(saveRoute: saveRoute)
+        if !(await routeSelectionChangedNow(saveRoute: saveRoute)) {
+            destinationId = originId
+            originId = oldOrigin
+            temporaryRoute = previousTemporary
+            refreshDepartures()
+        }
     }
 }

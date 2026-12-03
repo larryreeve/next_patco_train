@@ -13,6 +13,22 @@ struct TripBackfillCheck {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let west = feed.stops.filter { (2...14).contains(Int($0.code) ?? 0) }.sorted { Int($0.code)! < Int($1.code)! }
         let east = Array(west.reversed())
+        for ordered in [west, east] {
+            let index = 5
+            var progress = TripLocationProgress()
+            progress.detectedStationIds.insert(ordered[index].id)
+            let expected = Set(ordered.prefix(index + 1).map(\.id))
+            XCTAssertEqual(progress.completedStationIds(along: ordered), expected,
+                           "Previously saved gaps must be filled in trip order")
+            let fix = CLLocation(coordinate: ordered[index].coordinate, altitude: 0,
+                                 horizontalAccuracy: 5, verticalAccuracy: 1, course: -1,
+                                 speed: 0, timestamp: now)
+            progress.observe(fix, stations: ordered, geometry: nil,
+                             departure: now.addingTimeInterval(-600), arrival: now.addingTimeInterval(600), now: now)
+            XCTAssertEqual(progress.completedStationIds, expected)
+            XCTAssertEqual(progress.detectedStationIds, [ordered[index].id])
+            XCTAssertEqual(progress.inferredStationIds, Set(ordered.prefix(index).map(\.id)))
+        }
         func reading(accuracy: Double = 10, age: Double = 0, longitude: Double = -75.138146) -> CLLocation {
             CLLocation(coordinate: .init(latitude: 39.953566, longitude: longitude), altitude: 0,
                        horizontalAccuracy: accuracy, verticalAccuracy: 1, course: -1, speed: 18,

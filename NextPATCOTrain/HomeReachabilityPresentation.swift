@@ -13,6 +13,33 @@ struct HomeReachabilityPresentation {
     let driveTimeEstimate: TravelTimeEstimate?
     let walkingTimeEstimate: TravelTimeEstimate?
 
+    // Maps can finish before the shared snapshot is republished. Use that result
+    // for the entire presentation, not just its heading, without extending its life.
+    func guidanceTrip(at now: Date) -> SharedTripState.Snapshot? {
+        guard let trip = sharedTrip, trip.guidance?.mode == .driving,
+              LocationInteractionPolicy.isAuthorized(authorizationStatus),
+              let departure = visibleDepartures(at: now).first,
+              departure.origin.id == trip.origin.id, departure.destination.id == trip.destination.id,
+              let location = [reachabilityLocation, trip.guidance?.location.location].compactMap({ $0 })
+                .filter({ LocationGuidancePolicy.isUsable($0, maxAge: 180, now: now) })
+                .max(by: { $0.timestamp < $1.timestamp }),
+              let estimate = driveTimeEstimate,
+              estimate.isValid(for: trip.origin, currentLocation: location, mode: .driving, now: now),
+              trip.guidance?.hasFreshMapsEstimate(at: now) != true
+                || estimate.fetchedAt > (trip.guidance?.estimateFetchedAt ?? .distantPast) else { return sharedTrip }
+        let guidance = SharedTripState.Guidance(location: .init(latitude: location.coordinate.latitude,
+            longitude: location.coordinate.longitude, horizontalAccuracy: location.horizontalAccuracy,
+            timestamp: location.timestamp), mode: .driving, travelMinutes: estimate.minutes,
+            estimateSource: "Maps estimate", estimateFetchedAt: estimate.fetchedAt,
+            estimateExpiresAt: estimate.sharedEstimate.expirationDate(mode: .driving, currentLocation: location))
+        return .init(schema: trip.schema, routeRevision: trip.routeRevision, origin: trip.origin,
+            destination: trip.destination, preparedAt: trip.preparedAt, departures: trip.departures,
+            scheduleVersion: trip.scheduleVersion, scheduleExpired: trip.scheduleExpired,
+            scheduleExpiresAt: trip.scheduleExpiresAt, specialSchedules: trip.specialSchedules,
+            guidance: guidance, lastBroadcastAt: trip.lastBroadcastAt,
+            specialScheduleRevision: trip.specialScheduleRevision)
+    }
+
     var isAtDepartureStation: Bool {
         isAtDepartureStation(at: Date())
     }
@@ -31,7 +58,7 @@ struct HomeReachabilityPresentation {
 
     func usableReachabilityLocation(at now: Date) -> CLLocation? {
         guard LocationInteractionPolicy.isAuthorized(authorizationStatus),
-              let location = sharedTrip?.guidance?.location.location ?? (sharedTrip == nil ? reachabilityLocation : nil),
+              let location = guidanceTrip(at: now)?.guidance?.location.location ?? (sharedTrip == nil ? reachabilityLocation : nil),
               LocationGuidancePolicy.isUsable(location, maxAge: 180, now: now) else { return nil }
         return location
     }
@@ -46,7 +73,7 @@ struct HomeReachabilityPresentation {
 
     func reachabilityGuidance(at now: Date) -> (title: String, detail: String?, systemImage: String)? {
         guard isViewingToday,
-              let departure = visibleDepartures(at: now).first else {
+              let departure = visibleDepartures(at: now).first(where: { $0.departureDate >= now }) else {
             return nil
         }
         let origin = departure.origin
@@ -59,7 +86,7 @@ struct HomeReachabilityPresentation {
         if isAtDepartureStation(at: now) { return nil }
 
         if currentReachabilityMode(at: now) == .driving {
-            let hasEstimate = sharedTrip?.guidance?.hasFreshMapsEstimate(at: now)
+            let hasEstimate = guidanceTrip(at: now)?.guidance?.hasFreshMapsEstimate(at: now)
                 ?? usableReachabilityLocation(at: now).map {
                     SharedTravelTimeEstimateCache.estimate(mode: .driving, origin: origin, currentLocation: $0) != nil
                 } ?? false
@@ -68,7 +95,7 @@ struct HomeReachabilityPresentation {
             }
         }
 
-        guard let status = reachabilityStatus(for: departure, enforceOneHourLimit: true, at: now) else {
+        guard let status = reachabilityStatus(for: departure, enforceOneHourLimit: false, at: now) else {
             return nil
         }
         let compactOriginName = origin.name.replacingOccurrences(of: " and ", with: " & ")
@@ -80,7 +107,7 @@ struct HomeReachabilityPresentation {
             SharedTravelTimeEstimateCache.estimate(mode: arrivalSummary.mode == .walking ? .walking : .driving,
                                                    origin: origin, currentLocation: $0)
         } != nil
-        let hasRoute = sharedTrip?.guidance.map { $0.hasFreshMapsEstimate(at: now) } ?? cachedRoute
+        let hasRoute = guidanceTrip(at: now)?.guidance.map { $0.hasFreshMapsEstimate(at: now) } ?? cachedRoute
         let detail = "\(arrivalSummary.arrivalTime) if you leave now"
             + (hasRoute ? "" : " (straight-line estimate)")
         return ("Arrive at \(compactOriginName)", detail, systemImage)
@@ -92,14 +119,14 @@ struct HomeReachabilityPresentation {
 
     func currentReachabilityMode(at now: Date) -> StationTravelMode? {
         let departures = visibleDepartures(at: now)
-        if isViewingToday, let sharedTrip {
+        if isViewingToday, let sharedTrip = guidanceTrip(at: now) {
             guard !isAtDepartureStation(at: now), usableReachabilityLocation(at: now) != nil,
                   let mode = sharedTrip.guidance?.mode else { return nil }
             return StationTravelMode(mode)
         }
         guard isViewingToday,
               let currentLocation = usableReachabilityLocation(at: now),
-              let firstDeparture = departures.first else {
+              let firstDeparture = departures.first(where: { $0.departureDate >= now }) else {
             return nil
         }
 
@@ -129,13 +156,21 @@ struct HomeReachabilityPresentation {
     }
 
     var reachabilityUnavailableMessage: String? {
-        guard isViewingToday, usableReachabilityLocation == nil else { return nil }
+        reachabilityUnavailableMessage(at: Date())
+    }
+
+    func reachabilityUnavailableMessage(at now: Date) -> String? {
+        guard isViewingToday, usableReachabilityLocation(at: now) == nil else { return nil }
 
         switch authorizationStatus {
         case .notDetermined, .denied, .restricted:
             return "Location unavailable. Enable Location Services to see which train you can make."
         default:
-            return "Tap Refresh to see trains you can catch."
+            if let reachabilityLocation,
+               LocationGuidancePolicy.isUsable(reachabilityLocation, maxAge: 180, now: now) {
+                return "Tap Refresh to see trains you can catch."
+            }
+            return "Location unavailable. Your arrival time can't be estimated."
         }
     }
 
@@ -154,12 +189,13 @@ struct HomeReachabilityPresentation {
         guard isViewingToday, !isAtDepartureStation(at: now),
               let origin = visibleDepartures(at: now).first?.origin,
               let location = usableReachabilityLocation(at: now) else { return false }
-        if let sharedTrip {
+        if let sharedTrip = guidanceTrip(at: now) {
             return sharedTrip.guidance?.hasFreshMapsEstimate(at: now) == true
         }
         guard let mode = currentReachabilityMode(at: now) else { return false }
         let estimate = mode == .driving ? driveTimeEstimate : walkingTimeEstimate
-        return estimate?.isValid(for: origin, currentLocation: location, now: now) == true
+        return estimate?.isValid(for: origin, currentLocation: location,
+                                mode: mode == .driving ? .driving : .walking, now: now) == true
     }
 
     func catchStatus(for departure: Departure, at date: Date = Date()) -> TrainCatchStatus? {
@@ -171,7 +207,7 @@ struct HomeReachabilityPresentation {
     func listCatchStatus(for departure: Departure, at date: Date) -> TrainCatchStatus? {
         guard !departure.isRemovedBySpecialSchedule else { return nil }
         guard isViewingToday else { return nil }
-        guard let status = reachabilityStatus(for: departure, enforceOneHourLimit: true, at: date) else {
+        guard let status = reachabilityStatus(for: departure, enforceOneHourLimit: false, at: date) else {
             return nil
         }
 
@@ -183,8 +219,9 @@ struct HomeReachabilityPresentation {
     }
 
     func reachabilityStatus(for departure: Departure, enforceOneHourLimit: Bool, at now: Date = Date()) -> TrainCatchStatus? {
+        guard departure.departureDate >= now else { return nil }
         guard LocationInteractionPolicy.isAuthorized(authorizationStatus) else { return nil }
-        if let sharedTrip {
+        if let sharedTrip = guidanceTrip(at: now) {
             guard !enforceOneHourLimit || departure.departureDate.timeIntervalSince(now) <= 3600,
                   let result = sharedTrip.catchResult(for: departure, at: now, enforceOneHourLimit: enforceOneHourLimit) else { return nil }
             if result.status == .atStation { return .atStation }
@@ -256,7 +293,7 @@ struct HomeReachabilityPresentation {
 
         guard mode == .driving,
               let driveTimeEstimate,
-              driveTimeEstimate.isValid(for: origin, currentLocation: currentLocation) else {
+              driveTimeEstimate.isValid(for: origin, currentLocation: currentLocation, mode: .driving) else {
             if mode == .driving {
                 return SharedTravelTimeEstimateCache.estimate(mode: .driving, origin: origin, currentLocation: currentLocation)?.minutes
             }

@@ -16,6 +16,9 @@ struct TripSpeedCheck {
         }
         XCTAssertTrue(TripSpeedPresentation.milesPerHour(reading(), now: now) == 45)
         XCTAssertTrue(TripSpeedPresentation.milesPerHour(reading(speed: 0), now: now) == 0)
+        XCTAssertEqual(TripSpeedPresentation.label(milesPerHour: 0), "Stopped")
+        XCTAssertEqual(TripSpeedPresentation.label(milesPerHour: 1), "Stopped")
+        XCTAssertEqual(TripSpeedPresentation.label(milesPerHour: 2), "2 mph")
         for fix in [reading(speed: -1), reading(speed: .nan), reading(speed: .infinity),
                     reading(speed: 100), reading(accuracy: 1414), reading(accuracy: -1),
                     reading(speedAccuracy: -1), reading(speedAccuracy: 6),
@@ -54,7 +57,7 @@ struct TripSpeedCheck {
         let store = PATCOScheduleStore(feed: try JSONDecoder().decode(PATCOFeed.self, from: data))
         let origin = store.stations.first { $0.name == "Ashland" }!
         let destination = store.stations.first { $0.name == "15/16th and Locust" }!
-        let start = PATCOClock.calendar.date(from: DateComponents(year: 2026, month: 10, day: 7))!
+        let start = PATCOClock.calendar.date(from: DateComponents(year: 2026, month: 11, day: 25))!
         let trip = store.departures(from: origin, to: destination, after: start, limit: 1).first!
         let url = URL(string: "patconext://departure?origin=\(origin.id)&destination=\(destination.id)&departure=\(trip.departureDate.timeIntervalSince1970)")!
         let link = DepartureDeepLink(url: url)!

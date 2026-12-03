@@ -30,6 +30,8 @@ enum LocationThresholds {
         static let arrivalAccuracyRange = 50.0...2000.0
         static let minimumStationSeparation = 150.0
         static let intermediateMaximumGap: TimeInterval = 45
+        static let consistentIntermediateMaximumGap: TimeInterval = 60
+        static let consistentIntermediateMaximumMovement = 75.0
         // Repeated coarse readings are estimates, not precise GPS confirmation.
         static let intermediateDuration: TimeInterval = 5
         static let destinationDuration: TimeInterval = 10
@@ -37,6 +39,17 @@ enum LocationThresholds {
         static let minimumReadings = 2
         static let minimumRadius = 100.0
         static let maximumRadius = 150.0
+    }
+    enum UndergroundPassage {
+        static let maximumTrackOffset = 100.0
+        static let stationMargin = 150.0
+        static let minimumAdvance = 100.0
+        static let maximumAdvance = 1500.0
+        static let maximumBackwardDrift = 75.0
+        static let readingGap: ClosedRange<TimeInterval> = 5...180
+        static let maximumAnchorAge: TimeInterval = 600
+        static let maximumSpeed = 40.0
+        static let maximumPassedStops = 3
     }
 }
 
@@ -63,6 +76,22 @@ enum LocationDiagnosticFormatting {
         let mph = Measurement(value: speed, unit: UnitSpeed.metersPerSecond)
             .converted(to: .milesPerHour).value
         return "\(mph.formatted(.number.precision(.fractionLength(1)).locale(locale))) mph"
+    }
+}
+
+enum PhoneLocationPresentation {
+    static func current(_ location: CLLocation?, now: Date = Date()) -> CLLocation? {
+        guard let location, LocationGuidancePolicy.isUsable(location, maxAge: 30, now: now) else { return nil }
+        return location
+    }
+
+    static func orderedStations(_ stations: [Station], location: CLLocation?, now: Date = Date()) -> [Station] {
+        guard let location = current(location, now: now) else { return stations }
+        return stations.sorted {
+            let left = location.distance(from: $0.location)
+            let right = location.distance(from: $1.location)
+            return left == right ? $0.id < $1.id : left < right
+        }
     }
 }
 
@@ -109,6 +138,19 @@ enum LocationGuidancePolicy {
     static func hasLeftStation(_ location: CLLocation, station: CLLocation, now: Date = Date()) -> Bool {
         isUsable(location, maxAge: LocationThresholds.Guidance.stationSelectionAge, now: now)
             && location.distance(from: station) - location.horizontalAccuracy > stationRadiusMeters
+    }
+}
+
+// Retains departures context only; this is never station-presence or arrival evidence.
+enum TemporaryStationSelectionPolicy {
+    static func shouldRetain(location: CLLocation, station: CLLocation,
+                             lastConfirmedAt: Date?, now: Date = Date()) -> Bool {
+        guard let lastConfirmedAt,
+              (0...15).contains(now.timeIntervalSince(lastConfirmedAt)),
+              location.timestamp >= lastConfirmedAt,
+              LocationGuidancePolicy.isUsable(location, maxAge: 15, now: now),
+              location.horizontalAccuracy <= 50 else { return false }
+        return !LocationGuidancePolicy.hasLeftStation(location, station: station, now: now)
     }
 }
 

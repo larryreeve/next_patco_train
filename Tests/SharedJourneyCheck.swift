@@ -34,8 +34,20 @@ struct SharedJourneyCheck {
             let oldRevision = route.revision
             switch ending {
             case "arrival":
+                let beforeEntry = route
                 route = SharedRouteCoordinator.destinationRegionEntered(stationId: "B", expectedRevision: oldRevision,
                     stations: stations, now: now.addingTimeInterval(600), directory: directory)!
+                XCTAssertEqual(route, beforeEntry, "Unverified geofence must retain active tracking and progress")
+                let poorFix = CLLocation(coordinate: .init(latitude: stations[2].latitude + 1364 / 111_195,
+                    longitude: stations[2].longitude), altitude: 0, horizontalAccuracy: 1068,
+                    verticalAccuracy: -1, timestamp: now.addingTimeInterval(600))
+                route = SharedRouteCoordinator.destinationRegionEntered(stationId: "B", expectedRevision: oldRevision,
+                    stations: stations, location: poorFix, now: now.addingTimeInterval(600), directory: directory)!
+                XCTAssertEqual(route, beforeEntry, "December 2 false arrival must not stop Bluetooth-eligible tracking")
+                route = SharedRouteCoordinator.destinationRegionEntered(stationId: "B", expectedRevision: oldRevision,
+                    stations: stations, location: CLLocation(coordinate: stations[2].coordinate, altitude: 0,
+                        horizontalAccuracy: 10, verticalAccuracy: 1, timestamp: now.addingTimeInterval(600)),
+                    now: now.addingTimeInterval(600), directory: directory)!
                 XCTAssertTrue(route.journey?.completed == true && route.journey?.termination == .arrived)
                 XCTAssertTrue(route.originId == "B" && route.destinationId == "A")
             case "reverse":

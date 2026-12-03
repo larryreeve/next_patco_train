@@ -133,7 +133,7 @@ final class HomeScheduleController {
         guard !Task.isCancelled, patcoCalendar.isDate(selectedScheduleDate, inSameDayAs: date) else { return }
         applyCachedSpecialSchedules()
         onUpdated()
-        futureSpecialScheduleCheckFailed = result.failed
+        futureSpecialScheduleCheckFailed = result.selectedDateFailed
         isCheckingFutureSpecialSchedule = false
     }
 

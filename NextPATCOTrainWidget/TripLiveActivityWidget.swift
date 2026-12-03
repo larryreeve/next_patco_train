@@ -78,10 +78,8 @@ struct PATCOTripLiveActivityWidget: Widget {
     }
 
     private func shortTimeText(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.timeZone = PATCOClock.calendar.timeZone
-        formatter.dateFormat = "h:mm"
-        return formatter.string(from: date) + PATCOClock.timeZoneSuffix(date)
+        PATCOClock.formattedTime(date, format: "h:mm", timeZone: PATCOClock.calendar.timeZone)
+            + PATCOClock.timeZoneSuffix(date)
     }
 
     private func arrivalTimeText(_ date: Date) -> String {

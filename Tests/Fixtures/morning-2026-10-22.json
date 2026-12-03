@@ -20,6 +20,6 @@
     {"seconds":619,"station":"14","distance":46,"accuracy":1414,"speed":-1,"lastAccepted":"12"},
     {"seconds":620,"station":"14","distance":40,"accuracy":1412,"speed":-1,"lastAccepted":"12"},
     {"seconds":622,"station":"14","distance":40,"accuracy":1414,"speed":-1,"lastAccepted":"12"},
-    {"seconds":648,"station":"14","distance":125,"accuracy":1414,"speed":-1,"lastAccepted":"14"}
+    {"seconds":648,"station":"14","distance":125,"accuracy":1414,"speed":-1,"lastAccepted":"12"}
   ]
 }

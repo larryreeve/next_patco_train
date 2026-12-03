@@ -96,12 +96,19 @@ record automated results, physical-device evidence and known limitations per rel
   testable `TrackingActions` workflow. `TrackingDisplayReplacement` preserves the
   old display until a replacement is accepted. The supplied progress store is
   carried through start, cancel, arrival, Lock Screen changes and expiration.
+  `TripProgressStore.swift` owns the observable projection and legacy migration.
+  It receives a `JourneyRouteStore`, clock and optional display-recovery callback;
+  it does not import ActivityKit. `PATCOLiveActivityStarter.swift` owns the platform
+  adapter, production composition and display-expiration tasks.
   Station browsing and fare calculation live
   in `StationInformationView` and `FarePresentation`.
 - `LiveTimeline` (in `TripJourneySummary.swift`): shared live-screen refresh wrapper.
   It samples its injectable clock on each render, not the preceding timer tick.
   Trip summary, stops, map, tracking controls and home shortcut use this same rule;
   freshness policies continue rejecting expired and future-dated observations.
+- `HomeRouteTransition`: explicit presentation effects for a committed revision.
+  Duplicate revisions have no effects; temporary station changes preserve
+  underground evidence; only arrival events complete the displayed journey.
 - `NextPATCOTrainWidget/`: timeline provider, location provider, travel estimator,
   route state, actions, reachability, Home Screen views, Lock Screen and Live
   Activity presentation have separate files. The bundle file only registers widgets.

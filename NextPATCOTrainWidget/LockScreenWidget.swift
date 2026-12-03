@@ -15,11 +15,20 @@ private struct PATCOLockScreenEntry: TimelineEntry {
     var refreshCompleted = false
     var hasUnconfirmedTimes = false
     var originId: Station.ID? = nil
+    var refreshRequired = false
+    var scheduleUnverified = false
+    var specialScheduleRevision: String? = nil
+    var routeUpdating = false
+    var scheduleStatus: String? = nil
 }
 
 // WidgetKit's completion is invoked once after the main-actor location request finishes.
 private struct LockScreenTimelineCompletion: @unchecked Sendable {
     let call: (Timeline<PATCOLockScreenEntry>) -> Void
+}
+
+private struct LockScreenSnapshotCompletion: @unchecked Sendable {
+    let call: (PATCOLockScreenEntry) -> Void
 }
 
 private struct PATCOLockScreenProvider: TimelineProvider {
@@ -34,6 +43,11 @@ private struct PATCOLockScreenProvider: TimelineProvider {
     }
 
     func getSnapshot(in context: Context, completion: @escaping (PATCOLockScreenEntry) -> Void) {
+        let callback = LockScreenSnapshotCompletion(call: completion)
+        SharedStorageExecutor.enqueue { buildSnapshot(completion: callback.call) }
+    }
+
+    private func buildSnapshot(completion: @escaping (PATCOLockScreenEntry) -> Void) {
         // Previews must not resolve arrivals, publish state, or build future entries.
         let now = Date()
         let route = SharedRouteCoordinator.current()
@@ -61,10 +75,25 @@ private struct PATCOLockScreenProvider: TimelineProvider {
         completion(PATCOLockScreenEntry(date: now, departureDates: selected.map(\.departureDate),
             originName: origin?.name ?? "PATCO", destinationName: destination?.name ?? "",
             catchStatuses: statuses, routeRevision: route?.revision,
-            hasUnconfirmedTimes: unconfirmed[calendar.startOfDay(for: now)] ?? false, originId: origin?.id))
+            hasUnconfirmedTimes: unconfirmed[calendar.startOfDay(for: now)] ?? false, originId: origin?.id,
+            scheduleUnverified: !SharedSpecialScheduleCache.snapshot().isVerified(for: now, at: now),
+            specialScheduleRevision: shared?.specialScheduleRevision))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<PATCOLockScreenEntry>) -> Void) {
+        let callback = LockScreenTimelineCompletion(call: completion)
+        SharedStorageExecutor.enqueue { buildTimeline(completion: callback.call) }
+    }
+
+    private func buildTimeline(completion: @escaping (Timeline<PATCOLockScreenEntry>) -> Void) {
+        let recovery = WidgetTimelineRecovery(kind: "NextPATCOLockScreenWidget")
+        let attempt = recovery.begin()
+        let finish: (Timeline<PATCOLockScreenEntry>) -> Void = { timeline in
+            recovery.complete(attempt)
+            completion(timeline)
+        }
+        SharedWidgetDiagnostics.record("Lock Screen preparation started",
+            detail: "Build \(recovery.build); cached recovery \(attempt.useCachedData)")
         let request = SharedWidgetDiagnostics.latestReloadRequest
         let runId = UUID()
         let requestDetail = request.map {
@@ -74,18 +103,24 @@ private struct PATCOLockScreenProvider: TimelineProvider {
         let routeChanged = SharedRouteCoordinator.current().map {
             $0.revision != SharedDiagnosticState.snapshot(for: .lockScreen)?.revision
         } ?? false
+        if attempt.useCachedData {
+            let timeline = makeCurrentTimeline(currentLocation: WidgetRefreshState.authorizedCachedLocation,
+                reloadRequest: request, runId: runId)
+            finish(Timeline(entries: timeline.entries, policy: .after(Date().addingTimeInterval(60))))
+            return
+        }
         if SharedTripState.current() != nil && (routeChanged || WidgetRefreshState.recentActionTrip != nil) {
             SharedWidgetDiagnostics.record("Lock Screen route prioritized",
                 detail: "Publishing committed route immediately without waiting for GPS")
-            completion(makeCurrentTimeline(currentLocation: WidgetRefreshState.authorizedCachedLocation,
+            finish(makeCurrentTimeline(currentLocation: WidgetRefreshState.authorizedCachedLocation,
                 reloadRequest: request, runId: runId))
             return
         }
-        let callback = LockScreenTimelineCompletion(call: completion)
-        Task { @MainActor in
+        let callback = LockScreenTimelineCompletion(call: finish)
+        Task {
             _ = await NextPATCOTrainWidgetProvider().specialSchedulesForDepartureWindow(from: Date())
             let location: CLLocation?
-            let status = CLLocationManager().authorizationStatus
+            let status = await MainActor.run { CLLocationManager().authorizationStatus }
             if status != .authorizedAlways && status != .authorizedWhenInUse {
                 SharedCurrentLocationCache.clear()
                 location = nil
@@ -97,7 +132,9 @@ private struct PATCOLockScreenProvider: TimelineProvider {
                     location = WidgetRefreshState.authorizedCachedLocation
                 }
             }
-            callback.call(makeCurrentTimeline(currentLocation: location, reloadRequest: request, runId: runId))
+            SharedStorageExecutor.enqueue {
+                callback.call(makeCurrentTimeline(currentLocation: location, reloadRequest: request, runId: runId))
+            }
         }
     }
 
@@ -108,20 +145,22 @@ private struct PATCOLockScreenProvider: TimelineProvider {
                                     reloadRequest: reloadRequest, runId: runId)
         // Another widget process may reverse the route while this timeline is being built.
         for _ in 0..<2 {
-            guard timeline.entries.first?.routeRevision != SharedRouteCoordinator.current()?.revision else { return timeline }
+            guard timeline.entries.first?.routeRevision != SharedRouteCoordinator.current()?.revision
+                    || timeline.entries.first?.specialScheduleRevision != SharedSpecialScheduleCache.snapshot().revision else { return timeline }
             SharedWidgetDiagnostics.record("Lock Screen timeline superseded",
                 detail: "Rebuilding for the latest committed route before completion")
             timeline = makeTimeline(at: Date(), currentLocation: currentLocation,
                                     reloadRequest: reloadRequest, runId: runId)
         }
-        if timeline.entries.first?.routeRevision != SharedRouteCoordinator.current()?.revision {
+        if timeline.entries.first?.routeRevision != SharedRouteCoordinator.current()?.revision
+            || timeline.entries.first?.specialScheduleRevision != SharedSpecialScheduleCache.snapshot().revision {
             WidgetCenter.shared.reloadTimelines(ofKind: "NextPATCOLockScreenWidget")
             let store = PATCOScheduleStore()
             let route = SharedRouteCoordinator.current()
             let neutral = PATCOLockScreenEntry(date: Date(), departureDates: [],
                 originName: route.flatMap { store.station(for: $0.originId)?.name } ?? "PATCO",
                 destinationName: route.flatMap { store.station(for: $0.destinationId)?.name } ?? "",
-                routeRevision: route?.revision)
+                routeRevision: route?.revision, routeUpdating: true)
             return Timeline(entries: [neutral], policy: .after(Date().addingTimeInterval(60)))
         }
         return timeline
@@ -132,19 +171,22 @@ private struct PATCOLockScreenProvider: TimelineProvider {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "America/New_York") ?? .current
         let serviceDates = (-1...1).compactMap { calendar.date(byAdding: .day, value: $0, to: now) }
-        let specialSchedules = SharedSpecialScheduleCache.schedules(matching: serviceDates, calendar: calendar)
+        let scheduleSnapshot = SharedSpecialScheduleCache.snapshot()
+        let scheduleRevision = scheduleSnapshot.revision
+        let specialSchedules = scheduleSnapshot.schedules(for: serviceDates, calendar: calendar)
         if !specialSchedules.isEmpty {
             store.applySpecialSchedules(specialSchedules)
         }
+        let startingRevision = SharedRouteCoordinator.current()?.revision
         var route = NextPATCOTrainWidgetProvider().selectedRoute(in: store, currentLocation: currentLocation,
                                                                reloadKind: "NextPATCOTrainWidget")
-        let shared = WidgetRefreshState.recentActionTrip
+        let candidate = WidgetRefreshState.recentActionTrip
             ?? NextPATCOTrainWidgetProvider().updateSharedTrip(store: store, location: currentLocation,
             reloadWidgets: false)
+        let shared = candidate?.specialScheduleRevision == scheduleRevision ? candidate : nil
         if let shared { route = (shared.origin, shared.destination) }
-        let routeRevision = shared?.routeRevision ?? SharedRouteCoordinator.current().flatMap {
-            $0.originId == route.origin?.id && $0.destinationId == route.destination?.id ? $0.revision : nil
-        }
+        // Never stamp an old result with a newer revision, even if endpoints match again.
+        let routeRevision = shared?.routeRevision ?? startingRevision
         let departures: [Departure]
         if let shared {
             departures = shared.upcoming(at: now)
@@ -157,10 +199,16 @@ private struct PATCOLockScreenProvider: TimelineProvider {
         let confirmationEnd = LockScreenRefreshFeedback.visibleUntil(at: now)
         let scheduledDates = WidgetTimelinePolicy.entryDates(now: now, departures: departures.map(\.departureDate),
                                                             guidanceExpiration: shared?.guidance?.expirationDate)
-        let entryDates = Array(Set(scheduledDates + (confirmationEnd.map { [$0] } ?? []))).sorted()
+        let entryDates = Array(Set(scheduledDates + (confirmationEnd.map { [$0] } ?? [])
+            + scheduleSnapshot.verificationExpirations(after: now))).sorted()
         let unconfirmedDays = WidgetTimelinePolicy.unconfirmedTimesByDay(
             schedules: specialSchedules, dates: entryDates)
         let entries = entryDates.map { date in
+            if WidgetPreparationPolicy.requiresRefresh(preparedAt: now, entryDate: date) {
+                return PATCOLockScreenEntry(date: date, departureDates: [],
+                    originName: route.origin?.name ?? "PATCO", destinationName: route.destination?.name ?? "",
+                    routeRevision: routeRevision, originId: route.origin?.id, refreshRequired: true)
+            }
             let upcoming = departures.filter { $0.departureDate >= date }
             let selected = WidgetDepartureSelection.select(upcoming, limit: 3)
             let statuses = Dictionary(selected.compactMap { departure -> (Date, WidgetCatchStatus)? in
@@ -179,7 +227,10 @@ private struct PATCOLockScreenProvider: TimelineProvider {
                 routeRevision: routeRevision,
                 refreshCompleted: confirmationEnd.map { date < $0 } ?? false,
                 hasUnconfirmedTimes: unconfirmedDays[calendar.startOfDay(for: date)] ?? false,
-                originId: shared?.origin.id ?? route.origin?.id
+                originId: shared?.origin.id ?? route.origin?.id,
+                scheduleUnverified: !scheduleSnapshot.isVerified(for: date, at: date),
+                specialScheduleRevision: shared?.specialScheduleRevision ?? scheduleRevision,
+                scheduleStatus: scheduleSnapshot.widgetStatus(for: selected.first?.serviceDate ?? date, at: date)
             )
         }
         let journey = SharedRouteCoordinator.current()?.journey
@@ -192,14 +243,12 @@ private struct PATCOLockScreenProvider: TimelineProvider {
         }
         let hasActiveTrip = journey.map { $0.isActive(at: now) && $0.departure <= now.addingTimeInterval(3600) }
             ?? legacyActivity
-        let nextRefresh = WidgetTimelinePolicy.lockScreenRefresh(
+        let nextRefresh = min(scheduleSnapshot.nextCheck(after: now), WidgetTimelinePolicy.lockScreenRefresh(
             now: now, trackingDeadline: journey?.isActive(at: now) == false ? nil : SharedJourneyTracking.deadline,
             hasActiveTrip: hasActiveTrip
-        )
+        ))
         SharedWidgetDiagnostics.record("Lock Screen timeline prepared", detail: "\(departures.count) departures; next requested \(nextRefresh.formatted(date: .omitted, time: .shortened)); \(Int(nextRefresh.timeIntervalSince(now) / 60))-minute interval")
-        let committed = SharedRouteCoordinator.current()
-        let recordedRevision = committed?.originId == route.origin?.id && committed?.destinationId == route.destination?.id
-            ? committed?.revision : nil
+        let recordedRevision = routeRevision
         if let runId {
             let result = reloadRequest.map {
                 "Request \($0.id); \($0.outcome(revision: recordedRevision, originId: route.origin?.id, destinationId: route.destination?.id))"
@@ -218,10 +267,16 @@ private struct PATCOLockScreenView: View {
     @Environment(\.widgetRenderingMode) private var renderingMode
     let entry: PATCOLockScreenEntry
 
-    private var visibleCatchStatuses: [Date: WidgetCatchStatus] {
-        guard WidgetReachabilitySettings.isEnabled, let originId = entry.originId,
-              !SharedWidgetReachabilityState.blocksCatchability(originId: originId) else { return [:] }
-        return entry.catchStatuses
+    private let visibleCatchStatuses: [Date: WidgetCatchStatus]
+
+    init(entry: PATCOLockScreenEntry) {
+        self.entry = entry
+        if WidgetReachabilitySettings.isEnabled, let originId = entry.originId,
+           !SharedWidgetReachabilityState.blocksCatchability(originId: originId) {
+            visibleCatchStatuses = entry.catchStatuses
+        } else {
+            visibleCatchStatuses = [:]
+        }
     }
 
     var body: some View {
@@ -232,8 +287,13 @@ private struct PATCOLockScreenView: View {
                 .minimumScaleFactor(0.7)
                 .frame(maxWidth: .infinity)
 
-            if entry.hasUnconfirmedTimes {
-                Text("Check PDF: DST times unconfirmed")
+            if let status = entry.scheduleStatus, !entry.departureDates.isEmpty {
+                Text(status)
+                    .font(.caption2)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            } else if entry.hasUnconfirmedTimes {
+                Text("Clock change: check schedule PDF")
                     .font(.caption2)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
@@ -254,7 +314,7 @@ private struct PATCOLockScreenView: View {
                     )
 
             } else {
-                Text("Open for scheduled departures")
+                Text(entry.refreshRequired ? "Schedule unavailable • Open app" : entry.routeUpdating ? "Updating route" : "Open for scheduled departures")
                     .font(.caption)
                     .lineLimit(2)
             }
@@ -270,14 +330,13 @@ private struct PATCOLockScreenView: View {
     }
 
     private var departureTimesText: Text {
-        let formatter = DateFormatter()
-        formatter.timeZone = PATCOClock.calendar.timeZone
         let hourFormat = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current) ?? "h a"
-        formatter.dateFormat = hourFormat.contains("a") ? "h:mm" : "HH:mm"
+        let format = hourFormat.contains("a") ? "h:mm" : "HH:mm"
         var text = AttributedString()
         for (index, date) in entry.departureDates.enumerated() {
             if index > 0 { text.append(AttributedString(" · ")) }
-            var time = AttributedString(formatter.string(from: date) + PATCOClock.timeZoneSuffix(date))
+            var time = AttributedString(PATCOClock.formattedTime(date, format: format,
+                timeZone: PATCOClock.calendar.timeZone) + PATCOClock.timeZoneSuffix(date))
             time.foregroundColor = renderingMode == .fullColor
                 ? visibleCatchStatuses[date]?.color ?? .primary
                 : .primary

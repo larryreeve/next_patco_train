@@ -36,17 +36,14 @@ final class PATCOScheduleStore {
 
     func load() {
         do {
-            let decoded: PATCOFeed
-            if let cachedFeed = PATCOFeedCache.load() {
-                decoded = cachedFeed
-                feedMetadata = PATCOFeedCache.loadMetadata()
-            } else {
+            let selected = try PATCOFeedCache.preferredSchedule(cached: PATCOFeedCache.loadCached(), bundled: {
                 guard let url = Bundle.main.url(forResource: "patco_schedule", withExtension: "json") else {
                     throw ScheduleLoadError.missingResource
                 }
-                decoded = try PATCOFeedCache.decodeValidatedFeed(Data(contentsOf: url))
-                feedMetadata = nil
-            }
+                return try PATCOFeedCache.decodeValidatedFeed(Data(contentsOf: url))
+            }, now: Date())
+            let decoded = selected.feed
+            feedMetadata = selected.metadata
             stationById = Dictionary(uniqueKeysWithValues: decoded.stops.map { ($0.id, $0) })
             baseFeed = decoded
             feed = decoded
@@ -135,7 +132,8 @@ final class PATCOScheduleStore {
         let serviceId = "Special Schedule \(ymd)"
         let confirmedTrips = schedule.trips.filter { trip in
             trip.stopTimes.filter { !$0.isEmpty }.allSatisfy {
-                Self.scheduleDate(serviceDate: schedule.serviceDate, timeString: $0, isSpecialSchedule: true) != nil
+                Self.scheduleDate(serviceDate: schedule.serviceDate, timeString: $0, isSpecialSchedule: true,
+                                  clockOccurrence: trip.clockOccurrence) != nil
             }
         }
         let trips = confirmedTrips.enumerated().map { index, scheduledTrip in
@@ -154,7 +152,8 @@ final class PATCOScheduleStore {
                         stopId: stationOrder[stopIndex].id,
                         arrival: time,
                         departure: time,
-                        sequence: stopIndex + 1
+                        sequence: stopIndex + 1,
+                        clockOccurrence: scheduledTrip.clockOccurrence
                     )
                 }
             )
@@ -290,7 +289,7 @@ final class PATCOScheduleStore {
         }
     }
 
-    private func standardScheduleDepartures(from origin: Station, to destination: Station, after date: Date) -> [Departure]? {
+    func standardScheduleDepartures(from origin: Station, to destination: Station, after date: Date) -> [Departure]? {
         guard !specialFeedsByDateKey.isEmpty, let baseFeed else { return nil }
 
         var departures: [Departure] = []
@@ -331,9 +330,9 @@ final class PATCOScheduleStore {
               let destinationTime = trip.stopTimes.first(where: { $0.stopId == destination.id }),
               originTime.sequence < destinationTime.sequence,
               let departureDate = Self.scheduleDate(serviceDate: serviceDate, timeString: originTime.departure,
-                                                     isSpecialSchedule: isSpecialSchedule),
+                                                     isSpecialSchedule: isSpecialSchedule, clockOccurrence: originTime.clockOccurrence),
               let arrivalDate = Self.scheduleDate(serviceDate: serviceDate, timeString: destinationTime.arrival,
-                                                   isSpecialSchedule: isSpecialSchedule) else {
+                                                   isSpecialSchedule: isSpecialSchedule, clockOccurrence: destinationTime.clockOccurrence) else {
             return nil
         }
 
@@ -459,7 +458,8 @@ final class PATCOScheduleStore {
         return active
     }
 
-    static func scheduleDate(serviceDate: Date, timeString: String, isSpecialSchedule: Bool = false) -> Date? {
+    static func scheduleDate(serviceDate: Date, timeString: String, isSpecialSchedule: Bool = false,
+                             clockOccurrence: PDFClockOccurrence? = nil) -> Date? {
         let calendar = PATCOClock.calendar
         let pieces = timeString.split(separator: ":", omittingEmptySubsequences: false)
         guard pieces.count == 3, let hours = Int(pieces[0]), let minutes = Int(pieces[1]), let seconds = Int(pieces[2]),
@@ -469,8 +469,10 @@ final class PATCOScheduleStore {
             // PDF values are clock times, not GTFS elapsed service-day offsets.
             guard let day = calendar.date(byAdding: .day, value: hours / 24, to: calendar.startOfDay(for: serviceDate)),
                   let result = calendar.date(bySettingHour: hours % 24, minute: minutes, second: seconds,
-                                             of: day, matchingPolicy: .strict, repeatedTimePolicy: .first),
-                  calendar.isDate(result, inSameDayAs: day), !PATCOClock.isRepeatedTime(result) else { return nil }
+                                             of: day, matchingPolicy: .strict,
+                                             repeatedTimePolicy: clockOccurrence == .last ? .last : .first),
+                  calendar.isDate(result, inSameDayAs: day),
+                  clockOccurrence != nil || !PATCOClock.isRepeatedTime(result) else { return nil }
             return result
         }
 

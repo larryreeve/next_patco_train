@@ -36,7 +36,7 @@ struct JourneyStationEvidence {
 }
 
 struct JourneyArrivalController {
-    struct Completion {
+    struct Completion: Sendable {
         let route: SharedRouteCoordinator.Route
         let station: Station
         let returnStation: Station
@@ -87,6 +87,7 @@ struct JourneyArrivalController {
                 savedOrigin: route.savedOriginId, savedDestination: route.savedDestinationId) }),
               returnStation.id != arrivalStation.id,
               let committed = dependencies.commit(arrivalStation.id, returnStation.id, revision, location.timestamp),
+              committed.revision == revision + 1, committed.event == .appArrival,
               committed.originId == arrivalStation.id, committed.destinationId == returnStation.id else { return nil }
         return Completion(route: committed, station: arrivalStation, returnStation: returnStation,
                           inferred: gate.usedNearestStationFallback)
@@ -96,8 +97,8 @@ struct JourneyArrivalController {
 @MainActor
 protocol JourneyProgressRecording: AnyObject {
     var session: JourneyProgressSession? { get }
-    func record(_ location: CLLocation, stations: [Station])
-    func complete(arrivingAt name: String)
+    func record(_ location: CLLocation, stations: [Station]) async
+    func complete(arrivingAt name: String) async
 }
 
 /// Keeps an active journey reconciled even while the user browses another day's schedule.
@@ -110,12 +111,12 @@ final class JourneyLocationWorkflow {
     private let now: () -> Date
     private let endActivities: (String) -> Void
     private let reloadWidgets: (String) -> Void
-    private let publishSnapshot: (SharedRouteCoordinator.Route, CLLocation?, Date) -> Void
+    private let publishSnapshot: (SharedRouteCoordinator.Route, CLLocation?, Date) async -> Void
 
     init(progress: any JourneyProgressRecording, locationProvider: LocationProvider,
          store: PATCOScheduleStore, directory: URL? = nil, now: @escaping () -> Date = Date.init,
          endActivities: @escaping (String) -> Void, reloadWidgets: @escaping (String) -> Void,
-         publishSnapshot: ((SharedRouteCoordinator.Route, CLLocation?, Date) -> Void)? = nil) {
+         publishSnapshot: ((SharedRouteCoordinator.Route, CLLocation?, Date) async -> Void)? = nil) {
         self.progress = progress
         self.locationProvider = locationProvider
         self.store = store
@@ -124,37 +125,37 @@ final class JourneyLocationWorkflow {
         self.endActivities = endActivities
         self.reloadWidgets = reloadWidgets
         self.publishSnapshot = publishSnapshot ?? { route, location, now in
-            let dates = (-1...1).compactMap { PATCOClock.calendar.date(byAdding: .day, value: $0, to: now) }
-            _ = SharedTripState.update(store: store, routeRevision: route.revision,
-                location: location, locationAllowed: true, now: now,
-                specialSchedules: SharedSpecialScheduleCache.schedules(matching: dates, calendar: PATCOClock.calendar))
+            _ = await SharedTripState.prepare(routeRevision: route.revision,
+                location: location, locationAllowed: true, now: now)
         }
     }
 
     /// Returns whether this reading should also update today's station presentation.
-    func receive(_ location: CLLocation?, isViewingToday: Bool, displayedRevision: Int?) -> Bool {
+    func receive(_ location: CLLocation?, isViewingToday: Bool, displayedRevision: Int?) async -> Bool {
         let stations = store.stations
         let now = now()
-        if let location { progress.record(location, stations: stations) }
-        if let route = SharedRouteCoordinator.current(directory: directory) {
+        let directory = directory
+        if let location { await progress.record(location, stations: stations) }
+        let previous = await SharedStorageExecutor.run { SharedRouteCoordinator.current(directory: directory) }
+        if let route = previous {
             locationProvider.reconcileSharedRoute(route, previousRevision: displayedRevision)
         }
         guard !isViewingToday else { return true }
         let session = progress.session
-        guard let previous = SharedRouteCoordinator.current(directory: directory) else { return false }
+        guard let previous else { return false }
         let destination = stations.first { $0.id == previous.destinationId }
         let activeSession = session?.isActive(at: now) == true && session?.destinationName == destination?.name
         guard locationProvider.journeyTrackingDeadline != nil || activeSession,
-              let route = SharedRouteCoordinator.resolveWidgetRoute(location: location, stations: stations,
-                  now: now, directory: directory, expectedArrival: activeSession ? session?.arrival : nil),
+              let route = await SharedStorageExecutor.run({ SharedRouteCoordinator.resolveWidgetRoute(location: location, stations: stations,
+                  now: now, directory: directory, expectedArrival: activeSession ? session?.arrival : nil) }),
               route.endsJourneyTracking, route.revision != displayedRevision else { return false }
 
         locationProvider.reconcileSharedRoute(route, previousRevision: displayedRevision ?? previous.revision)
         if route.completesJourney, let station = stations.first(where: { $0.id == route.originId }) {
-            progress.complete(arrivingAt: station.name)
+            await progress.complete(arrivingAt: station.name)
             endActivities(station.name)
         }
-        publishSnapshot(route, location, now)
+        await publishSnapshot(route, location, now)
         reloadWidgets("Active journey route changed while browsing")
         return false
     }

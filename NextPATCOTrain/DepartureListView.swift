@@ -54,7 +54,7 @@ struct DepartureRow: View {
             if isPrimaryLikelyDeparture && !departure.isRemovedBySpecialSchedule {
                 Text("Recommended")
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(Color(red: 0.06, green: 0.34, blue: 0.20))
+                    .foregroundStyle(Color.patcoSuccess)
             }
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .firstTextBaseline, spacing: 7) {
@@ -76,7 +76,7 @@ struct DepartureRow: View {
             if departure.isRemovedBySpecialSchedule {
                 Label("Departure removed by special schedule", systemImage: "minus.circle")
                     .font(.caption2.weight(.bold))
-                    .foregroundStyle(Color.patcoWine)
+                    .foregroundStyle(Color.patcoAccent)
                     .labelStyle(.titleAndIcon)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 2)
@@ -91,7 +91,7 @@ struct DepartureRow: View {
     private var departureTimeLabel: some View {
         Text(departureTimeText)
             .font(.title3.bold().monospacedDigit())
-            .foregroundStyle(departure.isRemovedBySpecialSchedule ? Color.patcoCharcoal.opacity(0.56) : Color.patcoPlum)
+            .foregroundStyle(departure.isRemovedBySpecialSchedule ? Color.patcoSurfaceText.opacity(0.56) : Color.patcoDepartureAccent)
             .strikethrough(departure.isRemovedBySpecialSchedule, color: Color.patcoWine)
             .lineLimit(1)
             .minimumScaleFactor(0.75)
@@ -100,7 +100,7 @@ struct DepartureRow: View {
     private var arrivalTimeLabel: some View {
         Text("Arrives \(arrivalTimeText)")
             .font(.caption.weight(.semibold))
-            .foregroundStyle(Color.patcoCharcoal.opacity(departure.isRemovedBySpecialSchedule ? 0.50 : 0.68))
+            .foregroundStyle(Color.patcoSurfaceText.opacity(departure.isRemovedBySpecialSchedule ? 0.50 : 0.68))
             .strikethrough(departure.isRemovedBySpecialSchedule, color: Color.patcoWine)
             .lineLimit(1)
             .minimumScaleFactor(0.82)
@@ -111,14 +111,14 @@ struct DepartureRow: View {
             if showsCountdown && !departure.isRemovedBySpecialSchedule {
                 Text(minutesUntilText)
                     .font(.headline)
-                    .foregroundStyle(Color.patcoPlum)
+                    .foregroundStyle(Color.patcoDepartureAccent)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
             }
             if !departure.isRemovedBySpecialSchedule {
                 Image(systemName: "chevron.right")
                     .font(.caption2.weight(.bold))
-                    .foregroundStyle(Color.patcoCharcoal.opacity(0.42))
+                    .foregroundStyle(Color.patcoSurfaceText.opacity(0.42))
                     .accessibilityHidden(true)
             }
         }
@@ -129,7 +129,7 @@ struct DepartureRow: View {
         if !hidesDayLabel, let departureDayText {
             Text(departureDayText)
                 .font(.caption2.weight(.bold))
-                .foregroundStyle(Color.patcoCharcoal.opacity(0.68))
+                .foregroundStyle(Color.patcoSurfaceText.opacity(0.68))
                 .lineLimit(1)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)
@@ -140,7 +140,7 @@ struct DepartureRow: View {
             if catchStatus.isLikelyToCatch && !isPrimaryLikelyDeparture {
                 Text(guidanceText(for: catchStatus))
                     .font(.caption2.weight(.medium))
-                    .foregroundStyle(Color.patcoCharcoal.opacity(0.68))
+                    .foregroundStyle(Color.patcoSurfaceText.opacity(0.68))
                     .fixedSize(horizontal: false, vertical: true)
             } else {
             Label {
@@ -193,19 +193,19 @@ struct DepartureRow: View {
     }
 
     private var scheduleChangeBackground: Color {
-        Color.white.opacity(0.86)
+        Color.patcoRow
     }
 
     private var scheduleChangeAccent: Color {
         if departure.isRemovedBySpecialSchedule {
-            return Color.patcoWine
+            return Color.patcoAccent
         }
         guard let adjustment = departure.scheduleAdjustment else {
-            return Color.patcoCharcoal.opacity(0.68)
+            return Color.patcoSurfaceText.opacity(0.68)
         }
         return adjustment.originalDepartureDate == nil
-            ? Color(red: 0.08, green: 0.32, blue: 0.46)
-            : Color.patcoPlum
+            ? Color.blue
+            : Color.patcoDepartureAccent
     }
 
     @ViewBuilder
@@ -218,7 +218,7 @@ struct DepartureRow: View {
         } else if isPrimaryLikelyDeparture {
             HStack(spacing: 0) {
                 RoundedRectangle(cornerRadius: 2)
-                    .fill(Color(red: 0.06, green: 0.34, blue: 0.20).opacity(0.65))
+                    .fill(Color.patcoSuccess.opacity(0.65))
                     .frame(width: 3)
                     .padding(.vertical, 10)
                 Spacer(minLength: 0)
@@ -284,7 +284,12 @@ struct DepartureRow: View {
     }
 
     private var minutesUntilText: String {
-        let minutes = Int(ceil(departure.departureDate.timeIntervalSinceNow / 60))
+        let interval = departure.departureDate.timeIntervalSinceNow
+        if interval < 0 {
+            let elapsed = Int(floor(-interval / 60))
+            return elapsed == 0 ? "Scheduled <1m ago" : "Scheduled \(elapsed)m ago"
+        }
+        let minutes = Int(ceil(interval / 60))
         if minutes <= 0 {
             return "Now"
         }

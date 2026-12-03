@@ -15,16 +15,29 @@ enum JourneyCoordinator {
     }
 
     static func start(_ session: JourneyProgressSession, route: inout SharedRouteCoordinator.Route?,
-                      expectedRevision: Int, now: Date, explicitRestart: Bool) {
+                      expectedRevision: Int, now: Date, explicitRestart: Bool, stationIds: [String] = []) {
         guard let old = route, old.revision == expectedRevision,
               let url = URL(string: session.deepLink), let link = DepartureDeepLink(url: url),
-              (link.originId == old.originId || link.originId == old.temporaryRoute?.originId),
+              acceptsBoardingStation(link.originId, route: old, stationIds: stationIds),
               link.destinationId == old.destinationId, session.isActive(at: now),
               old.journey?.key != session.key else { return }
         guard old.journey?.deepLink != session.deepLink || old.journey?.isActive(at: now) == true
                 || (explicitRestart && old.journey?.state == .cancelled) else { return }
         route?.journey = session
-        if old.journey?.deepLink != session.deepLink { route?.journeyProgress = TripLocationProgress() }
+        if old.journey?.deepLink != session.deepLink,
+           old.journey?.canTransferProgress(to: session, at: now) != true {
+            route?.journeyProgress = TripLocationProgress()
+        }
+    }
+
+    private static func acceptsBoardingStation(_ id: String, route: SharedRouteCoordinator.Route,
+                                               stationIds: [String]) -> Bool {
+        guard id != route.destinationId else { return false }
+        if id == route.originId || id == route.temporaryRoute?.originId { return true }
+        guard let start = stationIds.firstIndex(of: route.savedOriginId),
+              let end = stationIds.firstIndex(of: route.destinationId),
+              let boarding = stationIds.firstIndex(of: id) else { return false }
+        return start < end ? (start..<end).contains(boarding) : (end < boarding && boarding <= start)
     }
 
     static func cancel(key: String, route: inout SharedRouteCoordinator.Route?) {
@@ -58,7 +71,7 @@ enum JourneyCoordinator {
     }
 }
 
-struct JourneyProgressSession: Codable, Equatable {
+struct JourneyProgressSession: Codable, Equatable, Sendable {
     enum State: String, Codable { case tracking, arrived, cancelled, expired }
     enum Termination: String, Codable { case arrived, cancelled, expired }
     struct Stop: Codable, Equatable {
@@ -88,6 +101,15 @@ struct JourneyProgressSession: Codable, Equatable {
 
     func isActive(at now: Date = Date()) -> Bool {
         state == .tracking && !ScheduledTripExpiration.hasExpired(arrivalDate: arrival, now: now)
+    }
+
+    func canTransferProgress(to other: JourneyProgressSession, at now: Date) -> Bool {
+        guard isActive(at: now), other.isActive(at: now),
+              let oldURL = URL(string: deepLink), let old = DepartureDeepLink(url: oldURL),
+              let newURL = URL(string: other.deepLink), let new = DepartureDeepLink(url: newURL) else { return false }
+        return old.originId == new.originId && old.destinationId == new.destinationId
+            && !stops.isEmpty && stops.map(\.name) == other.stops.map(\.name)
+            && PATCOClock.calendar.isDate(departure, inSameDayAs: other.departure)
     }
 
     func suppressesAutomaticTracking(originId: String?, destinationId: String?, at now: Date = Date()) -> Bool {

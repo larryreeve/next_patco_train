@@ -34,6 +34,11 @@ struct RoutePreferences {
         if let route = currentRoute() {
             return (route.savedOriginId, route.savedDestinationId)
         }
+        return cachedRoute()
+    }
+
+    /// Startup fallback only; coordinated route refresh remains authoritative.
+    func cachedRoute() -> (originId: Station.ID, destinationId: Station.ID)? {
         guard let originId = defaults.string(forKey: originKey),
               let destinationId = defaults.string(forKey: destinationKey),
               originId != destinationId else {
@@ -46,6 +51,10 @@ struct RoutePreferences {
     func save(originId: Station.ID, destinationId: Station.ID,
                      selectionLocation: CLLocation? = nil, destinationLocation: CLLocation? = nil) {
         selectRoute(originId, destinationId, selectionLocation, destinationLocation)
+        cache(originId: originId, destinationId: destinationId)
+    }
+
+    func cache(originId: Station.ID, destinationId: Station.ID) {
         defaults.set(originId, forKey: originKey)
         defaults.set(destinationId, forKey: destinationKey)
     }

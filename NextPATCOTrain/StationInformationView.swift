@@ -59,9 +59,13 @@ private struct StationInformationWebView: UIViewRepresentable {
     }
 
     func updateUIView(_ webView: WKWebView, context: Context) {
-        guard webView.url != url else { return }
-        loadState = .loading
-        webView.load(URLRequest(url: url))
+        // A failed provisional load can leave webView.url nil. State updates
+        // must not restart it; the browser identity controls explicit retries.
+    }
+
+    static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
+        webView.navigationDelegate = nil
+        webView.stopLoading()
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate {
@@ -101,6 +105,7 @@ private struct StationInformationBrowser: View {
         ZStack {
             StationInformationWebView(url: url, loadState: $loadState)
                 .id(reloadID)
+                .id(url)
 
             if loadState == .loading {
                 ProgressView("Loading station information...")

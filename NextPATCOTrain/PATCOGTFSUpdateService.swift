@@ -53,7 +53,10 @@ actor PATCOGTFSUpdateService {
         // publish corrected schedules with the same valid-through date.
         let retryInterval = defaults.bool(forKey: lastAttemptFailedKey) || isExpired(feed: currentFeed, now: now)
             ? expiredRetryInterval : automaticCheckInterval
-        guard force || lastAttempt.map({ now.timeIntervalSince($0) >= retryInterval }) != false else {
+        guard force || lastAttempt.map({
+            let elapsed = now.timeIntervalSince($0)
+            return elapsed < 0 || elapsed >= retryInterval
+        }) != false else {
             return .notNeeded
         }
         defaults.set(now, forKey: lastAttemptKey)

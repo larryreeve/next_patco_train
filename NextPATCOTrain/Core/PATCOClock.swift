@@ -4,6 +4,31 @@ import Foundation
 import Darwin
 
 enum PATCOClock {
+    // Formatters never escape this cache; all access and formatting hold its lock.
+    private final class FormatterCache: @unchecked Sendable {
+        let lock = NSLock()
+        var formatters: [String: DateFormatter] = [:]
+    }
+    private static let formatterCache = FormatterCache()
+
+    static func formattedTime(_ date: Date, format: String, timeZone: TimeZone,
+                              locale: Locale = .current) -> String {
+        formatterCache.lock.lock()
+        defer { formatterCache.lock.unlock() }
+        let key = "\(locale.identifier)|\(timeZone.identifier)|\(format)"
+        let formatter: DateFormatter
+        if let cached = formatterCache.formatters[key] {
+            formatter = cached
+        } else {
+            formatter = DateFormatter()
+            formatter.locale = locale
+            formatter.timeZone = timeZone
+            formatter.dateFormat = format
+            if formatterCache.formatters.count >= 16 { formatterCache.formatters.removeAll() }
+            formatterCache.formatters[key] = formatter
+        }
+        return formatter.string(from: date)
+    }
     static var calendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "America/New_York")!
@@ -19,6 +44,12 @@ enum PATCOClock {
         return first != nil && last != nil && first != last
     }
 
+    static func nextScheduleDay(after date: Date, lastAvailableDate: Date) -> Date? {
+        guard let next = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: date)),
+              next <= calendar.startOfDay(for: lastAvailableDate) else { return nil }
+        return next
+    }
+
     static func needsTimeZone(_ date: Date, relativeTo other: Date? = nil) -> Bool {
         isRepeatedTime(date) || other.map {
             calendar.timeZone.secondsFromGMT(for: date) != calendar.timeZone.secondsFromGMT(for: $0)
@@ -30,13 +61,9 @@ enum PATCOClock {
     }
 
     static func timeText(_ date: Date, locale: Locale = .current, relativeTo other: Date? = nil) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = locale
-        formatter.calendar = calendar
-        formatter.timeZone = calendar.timeZone
-        formatter.dateStyle = .none
-        formatter.timeStyle = .short
-        return formatter.string(from: date) + timeZoneSuffix(date, relativeTo: other)
+        date.formatted(Date.FormatStyle(date: .omitted, time: .shortened,
+            locale: locale, calendar: calendar, timeZone: calendar.timeZone))
+            + timeZoneSuffix(date, relativeTo: other)
     }
 
     static func accessibleTimeText(_ date: Date, now: Date = Date(), relativeTo other: Date? = nil) -> String {

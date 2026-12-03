@@ -94,7 +94,80 @@ struct LocationProviderCheck {
         checkSessionExpiry()
         checkExpirationCheckBudget()
         checkTripTrackingBudget()
+        checkAutomaticRequestCoalescing()
         print("Location provider checks passed: ordered batch delivery, delayed callbacks, errors, permissions, expiry, shared-route revision reconciliation and tracking cleanup")
+    }
+
+    private static func checkAutomaticRequestCoalescing() {
+        for authorizationFirst in [false, true] {
+            let env = LocationTestEnvironment()
+            let provider = env.provider()
+            if authorizationFirst { provider.authorizationDidChange() }
+            provider.refreshForForeground()
+            provider.requestLocation(force: false) // Initial data refresh.
+            provider.refreshForForeground() // Scene activation after appearance.
+            provider.requestLocation(force: false)
+            provider.authorizationDidChange()
+            XCTAssertEqual(env.manager.starts, 1, "Startup paths must share one continuous location stream")
+            XCTAssertEqual(env.manager.requests, 1, "Startup paths must share one immediate fix request")
+
+            var delivered = 0
+            provider.onLocationUpdate = { _ in delivered += 1 }
+            env.now += 1
+            env.manager.send([env.fix()])
+            env.now += 1
+            env.manager.send([env.fix()])
+            provider.requestLocation(force: false)
+            XCTAssertEqual(delivered, 2, "Request coalescing must not suppress distinct station observations")
+            XCTAssertEqual(env.manager.requests, 1)
+            provider.requestLocation()
+            XCTAssertEqual(env.manager.requests, 2, "Explicit actions must request a fresh fix immediately")
+            env.now += 15
+            provider.refreshForForeground()
+            XCTAssertEqual(env.manager.requests, 2, "A usable 15-second reading should be reused")
+            env.now += 0.1
+            provider.requestLocation(force: false)
+            XCTAssertEqual(env.manager.requests, 3, "Stale guidance must allow another request")
+
+            env.manager.authorize(.denied)
+            provider.refreshForForeground()
+            XCTAssertEqual(env.manager.requests, 3)
+            XCTAssertFalse(env.manager.running)
+            env.manager.authorize(.authorizedAlways)
+            provider.refreshForForeground()
+            XCTAssertEqual(env.manager.requests, 4, "Restoring permission must not retain the old request gate")
+            XCTAssertEqual(env.manager.starts, 2)
+        }
+
+        let env = LocationTestEnvironment()
+        let provider = env.provider()
+        provider.refreshForForeground()
+        env.manager.fail(.locationUnknown)
+        env.now += 14
+        provider.requestLocation(force: false)
+        XCTAssertEqual(env.manager.requests, 1, "An error must not create a startup retry burst")
+        env.now += 1
+        provider.requestLocation(force: false)
+        XCTAssertEqual(env.manager.requests, 2, "A missing callback or error must not block retries indefinitely")
+        env.manager.send([env.fix(accuracy: 1000)])
+        env.now += 15
+        provider.requestLocation(force: false)
+        XCTAssertEqual(env.manager.requests, 3, "An inaccurate fix is not reusable guidance")
+        env.now -= 60
+        provider.requestLocation(force: false)
+        XCTAssertEqual(env.manager.requests, 4, "A clock rollback must not trap the request gate")
+        provider.isInBackground = true
+        provider.stopUpdatingLocation()
+        provider.refreshForForeground()
+        XCTAssertEqual(env.manager.starts, 2)
+        XCTAssertEqual(env.manager.requests, 5, "Returning after updates stopped may request immediately")
+        provider.beginJourneyTracking()
+        provider.isInBackground = true
+        provider.stopUpdatingLocation()
+        XCTAssertTrue(env.manager.running, "Coalescing must not stop active journey tracking")
+        provider.refreshForForeground()
+        XCTAssertEqual(env.manager.starts, 2, "An active background journey must not restart its stream")
+        XCTAssertEqual(env.manager.requests, 5)
     }
 
     private static func checkTripTrackingBudget() {

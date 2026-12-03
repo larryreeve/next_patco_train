@@ -22,7 +22,8 @@ final class WidgetReloadCoordinator: ObservableObject {
     }
 
     func request(reason: String, force: Bool = false,
-                 isActive: @escaping () -> Bool, publish: @escaping (Date) -> Void) {
+                 isActive: @escaping () -> Bool, publish: @escaping (Date) -> Void,
+                 reloadAfterPublish: Bool = true) {
         guard isActive() || force else { return }
         let date = now()
         let interval: TimeInterval = force ? 2 : 60
@@ -38,7 +39,7 @@ final class WidgetReloadCoordinator: ObservableObject {
                 guard !Task.isCancelled else { return }
                 pendingAt = nil
                 pending = nil
-                request(reason: reason, force: force, isActive: isActive, publish: publish)
+                request(reason: reason, force: force, isActive: isActive, publish: publish, reloadAfterPublish: reloadAfterPublish)
             }
             SharedWidgetDiagnostics.record("App widget reload skipped", detail: "\(reason) throttled")
             return
@@ -49,6 +50,16 @@ final class WidgetReloadCoordinator: ObservableObject {
         lastRequestAt = date
         publish(date)
         SharedWidgetDiagnostics.record("App requested widget reload", detail: reason)
-        reload()
+        if reloadAfterPublish { reload() }
+    }
+
+    func requestAsync(reason: String, force: Bool = false,
+                      isActive: @escaping () -> Bool, publish: @escaping (Date) async -> Void) {
+        request(reason: reason, force: force, isActive: isActive, publish: { [weak self] date in
+            Task { [weak self] in
+                await publish(date)
+                self?.reload()
+            }
+        }, reloadAfterPublish: false)
     }
 }

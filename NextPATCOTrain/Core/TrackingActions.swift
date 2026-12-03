@@ -3,29 +3,30 @@ import Foundation
 /// Commits journey state before running platform effects. Dependencies are supplied by the app.
 @MainActor
 struct TrackingActions {
-    var current: () -> SharedRouteCoordinator.Route?
-    var cancelJourney: (String) -> SharedRouteCoordinator.Route?
-    var confirmArrival: (String, String, Int) -> SharedRouteCoordinator.Route?
-    var synchronize: () -> Void
+    var current: () async -> SharedRouteCoordinator.Route?
+    var cancelJourney: (String) async -> SharedRouteCoordinator.Route?
+    var confirmArrival: (String, String, Int) async -> SharedRouteCoordinator.Route?
+    var synchronize: () async -> Void
     var stopLocation: (Bool) -> Void
     var endActivity: (String) async -> Void
     var changed: () -> Void
 
-    func cancel(key: String) async -> Bool {
-        guard let route = cancelJourney(key), route.journey?.key == key,
+    func cancel(key: String, keepingDisplay: Bool = false) async -> Bool {
+        guard let route = await cancelJourney(key), route.journey?.key == key,
               route.journey?.state == .cancelled else { return false }
-        synchronize()
+        await synchronize()
         stopLocation(true)
-        await endActivity(key)
         changed()
+        if !keepingDisplay { await endActivity(key) }
         return true
     }
 
-    func arrive(originId: String, destinationId: String) -> SharedRouteCoordinator.Route? {
-        guard let old = current(),
-              let route = confirmArrival(originId, destinationId, old.revision),
-              route.revision == old.revision + 1 else { return nil }
-        synchronize()
+    func arrive(originId: String, destinationId: String) async -> SharedRouteCoordinator.Route? {
+        guard let old = await current(),
+              let route = await confirmArrival(originId, destinationId, old.revision),
+              route.revision == old.revision + 1, route.event == .confirmedArrival,
+              route.originId == destinationId, route.destinationId == originId else { return nil }
+        await synchronize()
         stopLocation(false)
         return route
     }
@@ -35,10 +36,10 @@ struct TrackingActions {
 @MainActor
 enum TrackingDisplayReplacement {
     static func replace<Display>(previous: [Display], request: () throws -> Display,
-                                 accept: (Display) -> Bool,
+                                 accept: (Display) async -> Bool,
                                  end: @MainActor (Display) async -> Void) async throws -> Display? {
         let replacement = try request()
-        guard accept(replacement) else {
+        guard await accept(replacement) else {
             await end(replacement)
             return nil
         }

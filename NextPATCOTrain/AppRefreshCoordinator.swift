@@ -7,6 +7,17 @@ final class AppRefreshCoordinator {
     enum Lane: Hashable { case specialSchedules, scheduleFeed, alerts, travelEstimates }
     private(set) var running: Set<Lane> = []
     var isRefreshing: Bool { !running.isEmpty }
+    private var didRefreshForeground = false
+
+    func beginForegroundRefresh() -> Bool {
+        guard !didRefreshForeground else { return false }
+        didRefreshForeground = true
+        return true
+    }
+
+    func enteredBackground() {
+        didRefreshForeground = false
+    }
 
     func run(_ lane: Lane, operation: @MainActor () async -> Void) async {
         guard !Task.isCancelled, running.insert(lane).inserted else { return }

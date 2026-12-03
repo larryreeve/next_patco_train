@@ -10,6 +10,7 @@ final class DestinationRegionMonitor: NSObject, @preconcurrency CLLocationManage
     private let manager = CLLocationManager()
     private let prefix = "patco.station."
     private var mayRequestAuthorization = false
+    private let actions = MainActorSerialActions()
     var onArrival: (() -> Void)?
 
     private override init() {
@@ -54,19 +55,32 @@ final class DestinationRegionMonitor: NSObject, @preconcurrency CLLocationManage
 
     func locationManager(_ manager: CLLocationManager, didEnterRegion region: CLRegion) {
         guard manager.authorizationStatus == .authorizedAlways,
-              region.identifier.hasPrefix(prefix), let previous = SharedRouteCoordinator.current() else { return }
+              region.identifier.hasPrefix(prefix) else { return }
         let stationId = String(region.identifier.dropFirst(prefix.count))
-        guard stationId == previous.destinationId else { return }
+        actions.submit { await self.entered(stationId) }
+    }
+
+    private func entered(_ stationId: String) async {
+        guard manager.authorizationStatus == .authorizedAlways else { return }
         let store = PATCOScheduleStore()
-        guard let route = SharedRouteCoordinator.destinationRegionEntered(stationId: stationId,
-            expectedRevision: previous.revision, stations: store.stations), route.revision != previous.revision else { return }
+        let stations = store.stations
+        let location = manager.location
+        guard let route = await SharedStorageExecutor.run({ () -> SharedRouteCoordinator.Route? in
+            guard let previous = SharedRouteCoordinator.current(), stationId == previous.destinationId,
+                  let route = SharedRouteCoordinator.destinationRegionEntered(stationId: stationId,
+                    expectedRevision: previous.revision, stations: stations, location: location),
+                  route.revision == previous.revision + 1, route.event == .backgroundArrival,
+                  route.originId == stationId else { return nil }
+            return route
+        }) else {
+            ArrivalDiagnostics.record("Destination geofence not confirmed",
+                detail: "Station \(stationId); route and tracking unchanged. Requires current destination, unsuppressed arrival, and a reading newer than route selection, at most 15 sec old, accuracy <=50 m, uncertainty circle inside 150 m, and an unambiguous station. Reading: \(location.map { "age \(Int(Date().timeIntervalSince($0.timestamp))) sec; accuracy \($0.horizontalAccuracy) m" } ?? "unavailable")")
+            return
+        }
         SharedJourneyTracking.end()
         onArrival?()
-        let calendar = PATCOClock.calendar
-        let dates = (-1...1).compactMap { calendar.date(byAdding: .day, value: $0, to: Date()) }
-        _ = SharedTripState.update(store: store, routeRevision: route.revision, location: nil,
-            locationAllowed: true, specialSchedules: SharedSpecialScheduleCache.schedules(matching: dates, calendar: calendar))
-        ArrivalDiagnostics.record("Destination geofence entered", detail: "\(stationId); return route revision \(route.revision); no stop or GPS fix required")
+        _ = await SharedTripState.prepare(routeRevision: route.revision, location: nil, locationAllowed: true)
+        ArrivalDiagnostics.record("Destination geofence entered", detail: "\(stationId); return route revision \(route.revision); confirmed by fresh precise destination location")
         SharedWidgetDiagnostics.recordReloadRequest(action: "Destination geofence arrival")
         WidgetCenter.shared.reloadTimelines(ofKind: "NextPATCOLockScreenWidget")
         WidgetCenter.shared.reloadTimelines(ofKind: "NextPATCOTrainWidget")
@@ -77,9 +91,15 @@ final class DestinationRegionMonitor: NSObject, @preconcurrency CLLocationManage
 
     func locationManager(_ manager: CLLocationManager, didExitRegion region: CLRegion) {
         guard manager.authorizationStatus == .authorizedAlways,
-              region.identifier.hasPrefix(prefix), let route = SharedRouteCoordinator.current() else { return }
-        SharedRouteCoordinator.destinationRegionExited(stationId: String(region.identifier.dropFirst(prefix.count)),
-            expectedRevision: route.revision)
+              region.identifier.hasPrefix(prefix) else { return }
+        let stationId = String(region.identifier.dropFirst(prefix.count))
+        actions.submit {
+            guard self.manager.authorizationStatus == .authorizedAlways else { return }
+            await SharedStorageExecutor.run {
+                guard let route = SharedRouteCoordinator.current() else { return }
+                SharedRouteCoordinator.destinationRegionExited(stationId: stationId, expectedRevision: route.revision)
+            }
+        }
     }
 
     func locationManager(_ manager: CLLocationManager, monitoringDidFailFor region: CLRegion?, withError error: Error) {
@@ -127,6 +147,7 @@ final class LocationProvider: NSObject, CLLocationManagerDelegate {
     private let expireActivities: () -> Void
     private let recordError: (Error) -> Void
     private let journeySession: () -> JourneyProgressSession?
+    private var reconciledJourney: JourneyProgressSession?
     var isInBackground = false {
         didSet { configureSampling() }
     }
@@ -136,19 +157,22 @@ final class LocationProvider: NSObject, CLLocationManagerDelegate {
     private var journeyStations: [CLLocation] = []
     private var trackedJourneyKey: String?
     private var lastActivityExpirationCheck: Date?
+    private var isUpdatingLocation = false
+    private var lastLocationRequestAt: Date?
+    private let automaticRequestInterval: TimeInterval = 15
 
     /// Shared startup/foreground entry point; location never waits on schedule networking.
     func refreshForForeground() {
         isInBackground = false
         guard LocationInteractionPolicy.isAuthorized(authorizationStatus) else { return }
         startUpdatingLocation()
-        requestLocation()
+        requestLocation(force: false)
     }
 
-    func beginJourneyTracking(stations: [Station] = []) {
+    func beginJourneyTracking(stations: [Station] = [], session: JourneyProgressSession? = nil) {
         let startedAt = now()
         var deadline = startedAt.addingTimeInterval(2 * 60 * 60)
-        if let session = journeySession(), session.isActive(at: startedAt) {
+        if let session = session ?? journeySession() ?? reconciledJourney, session.isActive(at: startedAt) {
             trackedJourneyKey = session.key
             deadline = min(deadline, ScheduledTripExpiration.deadline(arrivalDate: session.arrival))
         }
@@ -179,10 +203,11 @@ final class LocationProvider: NSObject, CLLocationManagerDelegate {
         trackingChanged(nil, wasTracking && reloadWidgets)
         configureSampling()
         manager.allowsBackgroundLocationUpdates = false
-        if isInBackground { manager.stopUpdatingLocation() }
+        if isInBackground { stopManagerUpdates() }
     }
 
     func reconcileSharedRoute(_ route: SharedRouteCoordinator.Route, previousRevision: Int?) {
+        reconciledJourney = route.journey
         if let trackedJourneyKey, route.journey?.key == trackedJourneyKey,
            route.journey?.termination != nil || route.journey?.completed == true {
             endJourneyTracking()
@@ -203,7 +228,7 @@ final class LocationProvider: NSObject, CLLocationManagerDelegate {
     }
 
     init(manager: any LocationManaging, now: @escaping () -> Date = Date.init,
-         journeySession: @escaping () -> JourneyProgressSession? = { SharedRouteCoordinator.current()?.journey },
+         journeySession: @escaping () -> JourneyProgressSession? = { nil },
          scheduleTimeout: @escaping (TimeInterval, @escaping () -> Void) -> () -> Void = { interval, action in
              let target = LocationTimeoutTarget(action: action)
              let timer = Timer.scheduledTimer(timeInterval: interval, target: target,
@@ -257,8 +282,16 @@ final class LocationProvider: NSObject, CLLocationManagerDelegate {
         }
     }
 
-    func requestLocation() {
+    func requestLocation(force: Bool = true) {
         if LocationInteractionPolicy.isAuthorized(manager.authorizationStatus) {
+            let requestedAt = now()
+            if !force {
+                if let currentLocation,
+                   LocationGuidancePolicy.isUsable(currentLocation, maxAge: automaticRequestInterval, now: requestedAt) { return }
+                if let lastLocationRequestAt,
+                   (0..<automaticRequestInterval).contains(requestedAt.timeIntervalSince(lastLocationRequestAt)) { return }
+            }
+            lastLocationRequestAt = requestedAt
             manager.requestLocation()
             return
         }
@@ -277,7 +310,7 @@ final class LocationProvider: NSObject, CLLocationManagerDelegate {
         if LocationInteractionPolicy.isAuthorized(manager.authorizationStatus) {
             if LocationInteractionPolicy.shouldRunUpdates(authorization: manager.authorizationStatus,
                 isForeground: !isInBackground, trackingDeadline: journeyTrackingDeadline, now: now()) {
-                manager.startUpdatingLocation()
+                startManagerUpdatesIfNeeded()
             }
             return
         }
@@ -294,6 +327,18 @@ final class LocationProvider: NSObject, CLLocationManagerDelegate {
     func stopUpdatingLocation() {
         guard !LocationInteractionPolicy.shouldRunUpdates(authorization: manager.authorizationStatus,
             isForeground: false, trackingDeadline: journeyTrackingDeadline, now: now()) else { return }
+        stopManagerUpdates()
+    }
+
+    private func startManagerUpdatesIfNeeded() {
+        guard !isUpdatingLocation else { return }
+        isUpdatingLocation = true
+        manager.startUpdatingLocation()
+    }
+
+    private func stopManagerUpdates() {
+        isUpdatingLocation = false
+        lastLocationRequestAt = nil
         manager.stopUpdatingLocation()
     }
 
@@ -307,13 +352,13 @@ final class LocationProvider: NSObject, CLLocationManagerDelegate {
         if LocationInteractionPolicy.isAuthorized(authorizationStatus) {
             if LocationInteractionPolicy.shouldRunUpdates(authorization: authorizationStatus,
                 isForeground: !isInBackground, trackingDeadline: journeyTrackingDeadline, now: now()) {
-                manager.startUpdatingLocation()
+                startManagerUpdatesIfNeeded()
             } else {
-                manager.stopUpdatingLocation()
+                stopManagerUpdates()
             }
         } else {
             endJourneyTracking()
-            manager.stopUpdatingLocation()
+            stopManagerUpdates()
             currentLocation = nil
             lastUpdatedAt = nil
             clearCachedLocation()

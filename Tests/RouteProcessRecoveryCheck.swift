@@ -42,6 +42,11 @@ struct RouteProcessRecoveryCheck {
                 precondition(writer.isRunning && Date() < deadline, "Writer failed to reach interruption point")
                 Thread.sleep(forTimeInterval: 0.01)
             }
+            let attemptStarted = Date()
+            precondition(SharedRouteCoordinator.reverse(expectedRevision: old.revision, directory: directory) == nil,
+                         "An older process holding flock must prevent a mutation without blocking")
+            precondition(Date().timeIntervalSince(attemptStarted) < 2,
+                         "Lock contention must not consume background execution time waiting for an old writer")
             kill(writer.processIdentifier, SIGKILL)
             writer.waitUntilExit()
             precondition(writer.terminationReason == .uncaughtSignal)

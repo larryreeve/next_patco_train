@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct HomeDeparturesHeader: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let scheduleFeedLastCheckedAt: Date?
     let currentReachabilityMode: StationTravelMode?
     let reachabilityGuidance: (title: String, detail: String?, systemImage: String)?
@@ -16,9 +17,17 @@ struct HomeDeparturesHeader: View {
     let selectMode: (StationTravelMode) -> Void
     let useAutomaticMode: () -> Void
 
+    private var showsTravelGuidance: Bool {
+        currentReachabilityMode != nil && reachabilityGuidance != nil
+            && !isUsingTemporaryStationRoute && !isAtDepartureStation
+    }
+
     var body: some View {
         return VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .top, spacing: 8) {
+            let headerLayout = dynamicTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+                : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
+            headerLayout {
                 VStack(alignment: .leading, spacing: 2) {
                     departuresHeading
 
@@ -26,52 +35,57 @@ struct HomeDeparturesHeader: View {
                         "Schedule checked \($0.formatted(date: .abbreviated, time: .shortened))"
                     } ?? "Using bundled schedule")
                         .font(.caption2.weight(.medium))
-                        .foregroundStyle(Color.patcoCharcoal.opacity(0.52))
-                        .lineLimit(1)
+                        .foregroundStyle(Color.patcoSurfaceText.opacity(0.52))
+                        .fixedSize(horizontal: false, vertical: true)
                         .padding(.leading, 2)
                 }
-                Spacer(minLength: 2)
+                if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 2) }
                 departureActions
                     .fixedSize(horizontal: true, vertical: false)
             }
+        }
+    }
 
-            if let currentReachabilityMode,
-               let reachabilityGuidance,
-               !isUsingTemporaryStationRoute,
-               !isAtDepartureStation {
-                HStack(alignment: .top, spacing: 8) {
-                    travelModePicker(selected: currentReachabilityMode)
-                        .fixedSize(horizontal: true, vertical: false)
+    @ViewBuilder
+    var travelGuidance: some View {
+        if let currentReachabilityMode,
+           let reachabilityGuidance,
+           !isUsingTemporaryStationRoute,
+           !isAtDepartureStation {
+            HStack(alignment: .top, spacing: 8) {
+                travelModePicker(selected: currentReachabilityMode)
+                    .fixedSize(horizontal: true, vertical: false)
 
-                    Rectangle()
-                        .fill(Color.patcoCharcoal.opacity(0.16))
-                        .frame(width: 1, height: 34)
-                        .padding(.top, 1)
+                Rectangle()
+                    .fill(Color.patcoSurfaceText.opacity(0.16))
+                    .frame(width: 1, height: 34)
+                    .padding(.top, 1)
 
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(reachabilityGuidance.title)
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(Color.patcoCharcoal.opacity(0.74))
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(reachabilityGuidance.title)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(Color.patcoSurfaceText.opacity(0.74))
 
-                        if let detail = reachabilityGuidance.detail {
-                            Text(detail)
-                                .font(.caption2.weight(.medium))
-                                .lineSpacing(-1)
-                                .foregroundStyle(Color.patcoCharcoal.opacity(0.78))
-                        }
-
-                        if let locationTimestamp, let locationFreshness,
-                           Date().timeIntervalSince(locationTimestamp) > 2 * 60 {
-                            Text(locationFreshness)
-                                .font(.caption2)
-                                .foregroundStyle(Color.patcoCharcoal.opacity(0.52))
-                        }
+                    if let detail = reachabilityGuidance.detail {
+                        Text(detail)
+                            .font(.caption2.weight(.medium))
+                            .lineSpacing(-1)
+                            .foregroundStyle(Color.patcoSurfaceText.opacity(0.78))
                     }
-                    .multilineTextAlignment(.leading)
-                    .padding(.top, 3)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    if let locationTimestamp, let locationFreshness,
+                       Date().timeIntervalSince(locationTimestamp) > 2 * 60 {
+                        Text(locationFreshness)
+                            .font(.caption2)
+                            .foregroundStyle(Color.patcoSurfaceText.opacity(0.52))
+                    }
                 }
+                .multilineTextAlignment(.leading)
+                .padding(.top, 3)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                directionsButton
             }
         }
     }
@@ -79,24 +93,13 @@ struct HomeDeparturesHeader: View {
     private var departuresHeading: some View {
         Text("Scheduled Departures")
             .font(.headline.weight(.semibold))
-            .foregroundStyle(Color.patcoCharcoal)
-            .lineLimit(1)
-            .minimumScaleFactor(0.65)
-            .allowsTightening(true)
+            .foregroundStyle(Color.patcoSurfaceText)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private var departureActions: some View {
         HStack(spacing: 2) {
-            Button {
-                openDirections()
-            } label: {
-                departureActionLabel(image: "map.fill", title: "Map")
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(Color.patcoCharcoal.opacity(0.58))
-            .disabled(!canOpenDirections)
-            .accessibilityLabel("Open directions to the departure station")
-
+            if !showsTravelGuidance { directionsButton }
             Button {
                 refresh()
             } label: {
@@ -106,15 +109,26 @@ struct HomeDeparturesHeader: View {
                 )
             }
             .buttonStyle(.plain)
-            .foregroundStyle(Color.patcoCharcoal.opacity(0.58))
+            .foregroundStyle(Color.patcoSurfaceText.opacity(0.58))
             .disabled(isRefreshInProgress)
             .accessibilityLabel("Refresh departures")
         }
     }
 
+    private var directionsButton: some View {
+        Button(action: openDirections) {
+            departureActionLabel(image: "map.fill", title: "Directions to station")
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Color.patcoSurfaceText.opacity(0.58))
+        .disabled(!canOpenDirections)
+        .accessibilityLabel("Open directions to the departure station")
+        .accessibilityIdentifier("departures.stationDirections")
+    }
+
     private func departureActionLabel(image: String, title: String) -> some View {
         Image(systemName: image)
-            .font(.subheadline.weight(.semibold))
+            .font(.system(size: 17, weight: .semibold))
             .frame(width: 44, height: 44)
             .contentShape(Rectangle())
             .accessibilityLabel(title)
@@ -127,7 +141,7 @@ struct HomeDeparturesHeader: View {
                 travelModeControl(label: "Car", image: "car.fill", mode: .driving, selected: selected)
                 travelModeControl(label: "Walk", image: "figure.walk", mode: .walking, selected: selected)
             }
-            .background(Color.patcoCharcoal.opacity(0.10), in: Capsule())
+            .background(Color.patcoSurfaceText.opacity(0.10), in: Capsule())
         }
     }
 
@@ -139,7 +153,7 @@ struct HomeDeparturesHeader: View {
                 .labelStyle(.titleAndIcon)
                 .padding(.horizontal, 12)
                 .frame(minHeight: 34)
-                .foregroundStyle(mode == selected ? Color.white : Color.patcoCharcoal.opacity(0.88))
+                .foregroundStyle(mode == selected ? Color.white : Color.patcoSurfaceText.opacity(0.88))
                 .background(mode == selected ? Color.patcoWine : .clear, in: Capsule())
         if mode == selected {
             Menu {

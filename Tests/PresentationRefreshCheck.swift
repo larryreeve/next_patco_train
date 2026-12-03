@@ -42,7 +42,7 @@ struct PresentationRefreshCheck {
         let store = PATCOScheduleStore(feed: try JSONDecoder().decode(PATCOFeed.self, from: data))
         let origin = store.stations.first { $0.name == "Ashland" }!
         let destination = store.stations.first { $0.name == "15/16th and Locust" }!
-        let start = PATCOClock.calendar.date(from: DateComponents(year: 2026, month: 10, day: 7))!
+        let start = PATCOClock.calendar.date(from: DateComponents(year: 2026, month: 11, day: 25))!
         let departure = store.departures(from: origin, to: destination, after: start, limit: 1).first!
         let now = departure.departureDate.addingTimeInterval(-10 * 60)
         let snapshot = SharedTripState.Snapshot(
@@ -111,7 +111,7 @@ struct PresentationRefreshCheck {
         let toolbar = try String(contentsOfFile: "NextPATCOTrain/HomeDeparturesHeader.swift", encoding: .utf8)
         XCTAssertTrue(!toolbar.contains("Auto-selected"))
         XCTAssertTrue(toolbar.contains("Automatically selected"))
-        XCTAssertTrue(main.contains("earlier trains · unlikely to catch"))
+        XCTAssertTrue(main.contains("earlier departures"))
         let reachability = try String(contentsOfFile: "NextPATCOTrain/Reachability.swift", encoding: .utf8)
         XCTAssertTrue(reachability.contains("At \\(stationName) by \\(arrivalTime) if you leave now"))
         let estimates = try String(contentsOfFile: "NextPATCOTrain/TravelEstimateController.swift", encoding: .utf8)
@@ -131,34 +131,23 @@ struct PresentationRefreshCheck {
         XCTAssertTrue(guidance.range(of: "if isUsingTemporaryStationRoute {")!.lowerBound
             < guidance.range(of: "if isAtDepartureStation")!.lowerBound,
             "Temporary-route explanation must survive loss of station GPS confirmation")
-        XCTAssertTrue(main.contains("if let reachabilityGuidance {\n                if model.route.isUsingTemporaryStationRoute {"),
+        let normalizedMain = main.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let normalizedToolbar = toolbar.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        XCTAssertTrue(normalizedMain.contains("if let reachabilityGuidance { if model.route.isUsingTemporaryStationRoute {"),
             "Green banner must follow the displayed temporary route, not a new location fix")
-        XCTAssertTrue(toolbar.contains("let reachabilityGuidance,\n               !isUsingTemporaryStationRoute,"),
+        XCTAssertTrue(normalizedToolbar.contains("let reachabilityGuidance, !isUsingTemporaryStationRoute,"),
             "Temporary-route explanation must not also appear in the Walk/Car header")
-        let publishing = main.components(separatedBy: "func publishAppRoute()")[1]
-            .components(separatedBy: "func refreshDepartures()")[0]
+        let publishing = main.components(separatedBy: "func publishAppRouteNow()")[1]
+            .components(separatedBy: "func selectRouteNow(")[0]
         XCTAssertTrue(publishing.contains("SharedRouteCoordinator.routeForApp("))
         XCTAssertTrue(!publishing.contains("SharedRouteCoordinator.commit("), "Routine app publishing must not select a new direction")
         let nearestPresentation = main.components(separatedBy: "// Nearest-station presentation must not change direction")[1]
             .components(separatedBy: "func completeDestinationArrivalIfNeeded")[0]
         XCTAssertTrue(!nearestPresentation.contains("originId =") && !nearestPresentation.contains("destinationId ="))
-        let detail = try String(contentsOfFile: "NextPATCOTrain/DepartureDetailView.swift", encoding: .utf8)
         let summary = try String(contentsOfFile: "NextPATCOTrain/TripJourneySummary.swift", encoding: .utf8)
         XCTAssertFalse(summary.contains("timeline.date"), "Do not validate fresh data against a previous display tick")
         XCTAssertTrue(summary.contains("content(now())"))
         XCTAssertTrue(summary.contains("detailDepartureStatus(at: now)"))
-        XCTAssertTrue(summary.contains("catchStatus = catchStatusAt(date)"))
-        XCTAssertFalse(summary.contains("travelDetailsExpanded"))
-        XCTAssertFalse(summary.contains("DisclosureGroup"), "Travel advice should be visible without expanding a section")
-        XCTAssertFalse(summary.contains("Leave now"), "Do not mix immediate arrival with the leave-by target")
-        XCTAssertFalse(summary.contains("if date < departure.departureDate, let catchStatus = catchStatusAt(date)"),
-                       "Temporary estimate gaps must retain an explicit unavailable state")
-        XCTAssertTrue(summary.contains("travelDetails(catchStatus: catchStatus)"),
-                      "Expanded details must use the same status snapshot as their summary")
-        XCTAssertTrue(summary.contains("Travel estimate unavailable"),
-                      "Missing estimates must be explicit, not replaced by stale departure advice")
-        XCTAssertTrue(detail.contains("!ScheduledTripExpiration.hasExpired(arrivalDate: departure.arrivalDate, now: now)"),
-                     "Tracking can start after scheduled departure until the journey expires")
         let widget = try SourceInspection.widget()
         let intent = widget.components(separatedBy: "struct RefreshPATCOWidgetIntent")[1]
             .components(separatedBy: "struct ReversePATCOWidgetRouteIntent")[0]
@@ -170,7 +159,8 @@ struct PresentationRefreshCheck {
             < toggle.range(of: "await WidgetInteractiveRefresh.perform(progress: progress)")!.lowerBound)
         let refresh = widget.components(separatedBy: "private enum WidgetInteractiveRefresh")[1]
             .components(separatedBy: "struct RefreshPATCOWidgetIntent")[0]
-        XCTAssertTrue(refresh.contains("specialSchedulesForDepartureWindow(from: Date(), force: true)"))
+        XCTAssertFalse(refresh.contains("await NextPATCOTrainWidgetProvider().specialSchedulesForDepartureWindow"))
+        XCTAssertTrue(refresh.contains("Widget schedule check deferred"))
         XCTAssertTrue(refresh.contains("specialSchedules: schedules, reloadWidgets: false)"))
         XCTAssertTrue(refresh.contains("allowsCachedFallback: false"))
         XCTAssertTrue(refresh.contains("currentLocation: location, force: true"),

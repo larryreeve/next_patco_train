@@ -55,7 +55,7 @@ struct TripMapPositionCheck {
         observe(100, station: stops[1], accuracy: 1414)
         observe(105, station: stops[1], accuracy: 1414)
         let marker = inferred.mapPosition(stations: stops, geometry: nil, now: now.addingTimeInterval(105))!
-        XCTAssertTrue(marker.coordinate.latitude == stops[1].latitude && marker.title == "Estimated station position")
+        XCTAssertTrue(marker.coordinate.latitude == stops[1].latitude && marker.title == "Near \(stops[1].name) · estimated")
         XCTAssertTrue(!marker.isFreshGPS && inferred.latitude == stops[0].latitude,
                      "Display fallback must not rewrite GPS evidence")
         print("Trip map position checks passed: both directions, station floor, GPS ahead, inferred stops and persistence")

@@ -48,7 +48,7 @@ struct SpecialScheduleParsingCheck {
         XCTAssertTrue(refreshSource.contains("await schedule.specialSchedules.refreshNow"))
         XCTAssertTrue(refreshSource.contains("await refreshScheduleFeed()"))
         XCTAssertTrue(refreshSource.components(separatedBy: "await schedule.specialSchedules.refreshNow").count == 2)
-        XCTAssertTrue(contentSource.contains("Timer.publish(every: SpecialScheduleRefreshPolicy.todayAppInterval"))
+        XCTAssertTrue(contentSource.contains("Timer.publish(every: 60"), "Polling must permit short failure retries; the cache throttles successful checks")
         let blocker = RefreshBlocker()
         let timedOut = await SpecialScheduleRefreshDeadline.wait(nanoseconds: 10_000_000) {
             await blocker.wait()
@@ -88,9 +88,8 @@ struct SpecialScheduleParsingCheck {
         let app = try SourceInspection.home()
         XCTAssertTrue(app.contains(".onChange(of: model.schedule.specialSchedules.resultRevision)"))
         XCTAssertTrue(provider.contains("guard latestRequest == request, !Task.isCancelled"))
-        XCTAssertTrue(provider.range(of: "replaceSchedules(fetched")!.lowerBound
-                     < provider.range(of: "defaults.set(checkedAt, forKey: lastCheckKey)")!.lowerBound,
-                     "A pending request must not be marked completed")
+        XCTAssertTrue(provider.contains("try await store.completeAsync(request, batch: batch"),
+                      "Data and verification must be published together")
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "America/New_York")!
         let title = "Saturday, September 26, 2026"

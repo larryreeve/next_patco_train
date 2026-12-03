@@ -45,6 +45,50 @@ struct TripProgressCheck {
         XCTAssertTrue(restored == progress)
         let route = geometry.route(from: stations[3].location, to: stations[1].location)
         XCTAssertTrue(route.first?.latitude == stations[3].latitude && route.last?.latitude == stations[1].latitude)
+        XCTAssertTrue(progress.observedDepartureTimes?.isEmpty ?? true, "Station-to-station jumps do not establish departure times")
+        for ordered in [stations, Array(stations.reversed())] {
+            let anchor = ordered[1]
+            let direction = ordered[2].latitude > anchor.latitude ? 1.0 : -1.0
+            func observation(_ offset: Double, _ time: Double, accuracy: Double = 5,
+                             age: Double = 0, longitude: Double = -75.16) -> CLLocation {
+                CLLocation(coordinate: .init(latitude: anchor.latitude + direction * offset, longitude: longitude),
+                    altitude: 0, horizontalAccuracy: accuracy, verticalAccuracy: 1, course: -1, speed: 10,
+                    timestamp: now.addingTimeInterval(time - age))
+            }
+            func record(_ state: inout TripLocationProgress, _ fix: CLLocation, at time: Double) {
+                state.observe(fix, stations: ordered, geometry: geometry, departure: now,
+                    arrival: now.addingTimeInterval(600), now: now.addingTimeInterval(time))
+            }
+            var state = TripLocationProgress()
+            record(&state, observation(0, 0), at: 0)
+            record(&state, observation(0.0005, 5), at: 5)
+            XCTAssertNil(state.observedDepartureTimes)
+            let inside = state
+            for fix in [observation(-0.002, 10), observation(0.002, 10, accuracy: 100),
+                        observation(0.002, 10, age: 20), observation(0.002, 10, age: -1),
+                        observation(0.002, 10, longitude: -75.15)] {
+                var rejected = inside
+                record(&rejected, fix, at: 10)
+                XCTAssertNil(rejected.observedDepartureTimes)
+            }
+            var gap = inside
+            record(&gap, observation(0.002, 70), at: 70)
+            XCTAssertNil(gap.observedDepartureTimes)
+            var distant = inside
+            record(&distant, observation(0.008, 20), at: 20)
+            XCTAssertNil(distant.observedDepartureTimes)
+            record(&state, observation(0.002, 20), at: 20)
+            XCTAssertEqual(state.observedDepartureTimes?[anchor.id], now.addingTimeInterval(20))
+            XCTAssertEqual(state.observedDepartureTimes?.count, 1, "Inferred earlier stops have no observed departure")
+            record(&state, observation(0.003, 25), at: 25)
+            XCTAssertEqual(state.observedDepartureTimes?[anchor.id], now.addingTimeInterval(20))
+            let data = try JSONEncoder().encode(state)
+            XCTAssertEqual(try JSONDecoder().decode(TripLocationProgress.self, from: data), state)
+            var legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            for key in ["observedDepartureTimes", "departureCandidateId", "departureCandidateAt"] { legacy.removeValue(forKey: key) }
+            let decoded = try JSONDecoder().decode(TripLocationProgress.self, from: JSONSerialization.data(withJSONObject: legacy))
+            XCTAssertNil(decoded.observedDepartureTimes)
+        }
         print("Trip progress checks passed")
     }
 }

@@ -28,18 +28,24 @@ final class TrackingActionsTests: XCTestCase {
                 XCTAssertEqual(SharedRouteCoordinator.current(directory: root)?.journey?.state, .cancelled)
                 events.append("sync")
             }, stopLocation: { reload in XCTAssertTrue(reload); events.append("location") },
-            endActivity: { key in XCTAssertEqual(key, "trip"); events.append("activity") },
+            endActivity: { key in
+                XCTAssertEqual(key, "trip")
+                XCTAssertEqual(events, ["sync", "location", "notify"],
+                               "Cancellation must reach the UI before asynchronous ActivityKit cleanup")
+                await Task.yield()
+                events.append("activity")
+            },
             changed: { events.append("notify") })
         let cancelled = await actions.cancel(key: "trip")
         XCTAssertTrue(cancelled)
-        XCTAssertEqual(events, ["sync", "location", "activity", "notify"])
+        XCTAssertEqual(events, ["sync", "location", "notify", "activity"])
         events.removeAll()
         let rejected = await actions.cancel(key: "other-trip")
         XCTAssertFalse(rejected)
         XCTAssertTrue(events.isEmpty, "A mismatched trip cannot trigger effects")
     }
 
-    func testArrivalSynchronizesProvidedDependencyOnlyAfterCommit() throws {
+    func testArrivalSynchronizesProvidedDependencyOnlyAfterCommit() async throws {
         let (root, route) = try fixture()
         var effects: [String] = []
         var synchronized: SharedRouteCoordinator.Route?
@@ -50,21 +56,36 @@ final class TrackingActionsTests: XCTestCase {
             synchronize: { synchronized = SharedRouteCoordinator.current(directory: root); effects.append("sync") },
             stopLocation: { reload in XCTAssertFalse(reload); effects.append("location") },
             endActivity: { _ in XCTFail("Arrival has a separate display effect") }, changed: {})
-        let arrived = try XCTUnwrap(actions.arrive(originId: "2", destinationId: "3"))
+        let result = await actions.arrive(originId: "2", destinationId: "3")
+        let arrived = try XCTUnwrap(result)
         XCTAssertEqual(arrived.revision, route.revision + 1)
         XCTAssertEqual(synchronized?.journey?.state, .arrived)
         XCTAssertEqual(effects, ["sync", "location"])
         effects.removeAll()
-        XCTAssertNil(actions.arrive(originId: "2", destinationId: "3"))
+        let rejected = await actions.arrive(originId: "2", destinationId: "3"); XCTAssertNil(rejected)
         XCTAssertTrue(effects.isEmpty, "Repeated arrival cannot reapply effects")
     }
 
-    func testRejectedArrivalHasNoEffects() throws {
+    func testStoppingTrackingCanPreserveIndependentLockScreenDisplay() async throws {
+        let (root, _) = try fixture()
+        var stopped = false
+        let actions = TrackingActions(current: { SharedRouteCoordinator.current(directory: root) },
+            cancelJourney: { SharedRouteCoordinator.cancelJourney(key: $0, directory: root) },
+            confirmArrival: { _, _, _ in nil }, synchronize: {},
+            stopLocation: { _ in stopped = true },
+            endActivity: { _ in XCTFail("Stopping tracking must preserve the independent display") }, changed: {})
+        let result = await actions.cancel(key: "trip", keepingDisplay: true)
+        XCTAssertTrue(result)
+        XCTAssertTrue(stopped)
+        XCTAssertEqual(SharedRouteCoordinator.current(directory: root)?.journey?.state, .cancelled)
+    }
+
+    func testRejectedArrivalHasNoEffects() async throws {
         let (_, route) = try fixture()
         let actions = TrackingActions(current: { route }, cancelJourney: { _ in nil },
             confirmArrival: { _, _, _ in route }, synchronize: { XCTFail("No commit") },
             stopLocation: { _ in XCTFail("No commit") }, endActivity: { _ in }, changed: {})
-        XCTAssertNil(actions.arrive(originId: "2", destinationId: "3"))
+        let rejected = await actions.arrive(originId: "2", destinationId: "3"); XCTAssertNil(rejected)
     }
 
     func testDisplayRequestFailurePreservesPreviousDisplay() async {

@@ -75,6 +75,11 @@ struct GTFSUpdateServiceCheck {
             return
         }
         XCTAssertTrue(!defaults.bool(forKey: "gtfsLastUpdateFailed"))
+        guard case .current = await service.updateIfNeeded(currentFeed: saved!, now: now.addingTimeInterval(-60)) else {
+            XCTFail("A future last-attempt timestamp must not suppress refresh after clock rollback")
+            return
+        }
+        XCTAssertEqual(metadata?.downloadedAt, now.addingTimeInterval(-60))
         print("GTFS dependency checks passed: update, unchanged feed, throttle, failure isolation and retry")
     }
 }

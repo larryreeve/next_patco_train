@@ -30,6 +30,13 @@ struct PATCOTrainEntry: TimelineEntry {
     var routeRevision: Int? = nil
     var routeUpdating = false
     var workingAction: WidgetActionProgress.Kind? = nil
+    var workingActionID: UUID? = nil
+    var refreshRequired = false
+    var scheduleUnverified = false
+    var specialScheduleRevision: String? = nil
+    var scheduleStatus: String? = nil
+    var schedulePDFURL: URL? = nil
+    var verificationRevision: String? = nil
 }
 
 enum WidgetLocationFreshness {
@@ -77,26 +84,38 @@ struct NextPATCOTrainWidgetProvider: AppIntentTimelineProvider {
     func timeline(for configuration: ConfigurationAppIntent, in context: Context) async -> Timeline<PATCOTrainEntry> {
         let now = Date()
         let diagnosticRunID = SharedWidgetDiagnostics.beginWidgetRun()
+        let recovery = WidgetTimelineRecovery(kind: "NextPATCOTrainWidget")
+        let attempt = recovery.begin()
+        defer { recovery.complete(attempt) }
+        SharedWidgetDiagnostics.record("Home Screen preparation started",
+            detail: "Build \(recovery.build); cached recovery \(attempt.useCachedData)")
         let actionTrip = WidgetRefreshState.recentActionTrip
-        let location = actionTrip != nil
-            ? WidgetRefreshState.authorizedCachedLocation
-            : await WidgetLocationProvider.currentLocation(diagnosticRunID: diagnosticRunID)
+        let actionInProgress = WidgetActionProgress.current() != nil
+        // Return usable content before attempting GPS, downloads, or Maps after an upgrade.
         let specialSchedules = if let actionTrip {
             actionTrip.specialSchedules
+        } else if attempt.useCachedData || actionInProgress {
+            SharedSpecialScheduleCache.schedules(matching: (-1...1).compactMap {
+                patcoCalendar.date(byAdding: .day, value: $0, to: now)
+            }, calendar: patcoCalendar)
         } else {
             await specialSchedulesForDepartureWindow(from: now)
         }
+        // Timetable verification must not wait behind an eight-second GPS timeout.
+        let location = attempt.useCachedData || actionTrip != nil || actionInProgress
+            ? WidgetRefreshState.authorizedCachedLocation
+            : await WidgetLocationProvider.currentLocation(diagnosticRunID: diagnosticRunID)
         let store = PATCOScheduleStore()
         store.applySpecialSchedules(specialSchedules)
         let pendingRefresh = SharedWidgetReachabilityState.pending()
         var refreshedEstimate = false
-        if actionTrip == nil {
+        if actionTrip == nil && !attempt.useCachedData && !actionInProgress {
             refreshedEstimate = await refreshTravelTimeEstimate(at: now, store: store, currentLocation: location,
-                                                                force: pendingRefresh != nil)
+                force: pendingRefresh != nil, deadline: now.addingTimeInterval(WidgetPreparationPolicy.optionalWorkBudget))
         } else {
-            SharedWidgetDiagnostics.record("Widget action rendered", detail: "Using committed shared schedule without waiting for location or network")
+            SharedWidgetDiagnostics.record("Widget cached preparation", detail: "Using local schedule without waiting for location or network; on-screen redraw not confirmed")
         }
-        if actionTrip == nil, let pendingRefresh,
+        if actionTrip == nil, !actionInProgress, let pendingRefresh,
            let shared = updateSharedTrip(store: store, location: location, reloadWidgets: false),
            let guidance = shared.guidance {
             SharedWidgetReachabilityState.completeIfReady(pendingRefresh, originId: shared.origin.id,
@@ -104,15 +123,23 @@ struct NextPATCOTrainWidgetProvider: AppIntentTimelineProvider {
                 isAtStation: LocationGuidancePolicy.isAtStation(guidance.location.location, station: shared.origin.location))
         }
         var timeline = makeHomeTimeline(store: store, location: location, specialSchedules: specialSchedules,
-                                        diagnosticRunID: diagnosticRunID)
+                                        diagnosticRunID: diagnosticRunID, recoveryRefresh: attempt.useCachedData || actionTrip != nil)
         for _ in 0..<2 {
-            guard timeline.entries.first?.routeRevision != SharedRouteCoordinator.current()?.revision else { return timeline }
+            guard timeline.entries.first?.routeRevision != SharedRouteCoordinator.current()?.revision
+                    || !WidgetActionProgress.isCurrentPresentation(ticketID: timeline.entries.first?.workingActionID,
+                        kind: timeline.entries.first?.workingAction)
+                    || timeline.entries.first?.specialScheduleRevision != SharedSpecialScheduleCache.snapshot().revision
+                    || timeline.entries.first?.verificationRevision != SharedSpecialScheduleCache.snapshot().verificationRevision else { return timeline }
             SharedWidgetDiagnostics.record("Home Screen timeline superseded",
                 detail: "Rebuilding for the latest committed route before completion")
             timeline = makeHomeTimeline(store: store, location: location, specialSchedules: specialSchedules,
-                                        diagnosticRunID: diagnosticRunID)
+                                        diagnosticRunID: diagnosticRunID, recoveryRefresh: attempt.useCachedData || actionTrip != nil)
         }
-        guard timeline.entries.first?.routeRevision != SharedRouteCoordinator.current()?.revision else { return timeline }
+        guard timeline.entries.first?.routeRevision != SharedRouteCoordinator.current()?.revision
+                || !WidgetActionProgress.isCurrentPresentation(ticketID: timeline.entries.first?.workingActionID,
+                    kind: timeline.entries.first?.workingAction)
+                || timeline.entries.first?.specialScheduleRevision != SharedSpecialScheduleCache.snapshot().revision
+                || timeline.entries.first?.verificationRevision != SharedSpecialScheduleCache.snapshot().verificationRevision else { return timeline }
         WidgetCenter.shared.reloadTimelines(ofKind: "NextPATCOTrainWidget")
         let route = SharedRouteCoordinator.current()
         let neutral = PATCOTrainEntry(date: Date(), refreshedAt: Date(), departures: [], catchStatuses: [:],
@@ -127,14 +154,24 @@ struct NextPATCOTrainWidgetProvider: AppIntentTimelineProvider {
 
     private func makeHomeTimeline(store: PATCOScheduleStore, location: CLLocation?,
                                   specialSchedules: [PATCOSpecialSchedule],
-                                  diagnosticRunID: UUID) -> Timeline<PATCOTrainEntry> {
+                                  diagnosticRunID: UUID, recoveryRefresh: Bool = false) -> Timeline<PATCOTrainEntry> {
         let now = Date()
+        let scheduleSnapshot = SharedSpecialScheduleCache.snapshot()
+        let scheduleRevision = scheduleSnapshot.revision
+        let verificationRevision = scheduleSnapshot.verificationRevision
+        let currentSpecials = scheduleSnapshot.schedules(for: SpecialScheduleSnapshot.window(now))
+        store.applySpecialSchedules(currentSpecials)
         let startingRevision = SharedRouteCoordinator.current()?.revision
+        let recent = WidgetRefreshState.recentActionTrip
+        let interactive = recent.flatMap {
+            $0.routeRevision == startingRevision && $0.specialScheduleRevision == scheduleRevision ? $0 : nil
+        }
         // Capture the revision of the data, never infer it from matching station names afterward.
-        var route = selectedRoute(in: store, currentLocation: location,
-                                  reloadKind: "NextPATCOLockScreenWidget")
-        let shared = WidgetRefreshState.recentActionTrip
+        var route: (origin: Station?, destination: Station?) = interactive.map { ($0.origin, $0.destination) }
+            ?? selectedRoute(in: store, currentLocation: location, reloadKind: "NextPATCOLockScreenWidget")
+        let candidate = interactive
             ?? updateSharedTrip(store: store, location: location, reloadWidgets: false)
+        let shared = candidate?.specialScheduleRevision == scheduleRevision ? candidate : nil
         if let shared { route = (shared.origin, shared.destination) }
         let preparedRevision = shared?.routeRevision ?? startingRevision
         // Future entries keep departure times moving if iOS delays a requested
@@ -146,24 +183,52 @@ struct NextPATCOTrainWidgetProvider: AppIntentTimelineProvider {
         let progress = WidgetActionProgress.current(now: now)
         let scheduledDates = WidgetTimelinePolicy.entryDates(now: now, departures: departures.map(\.departureDate),
                                                             guidanceExpiration: guidanceExpiration)
-        let entryDates = Array(Set(scheduledDates + (progress.map { [$0.expiresAt] } ?? []))).sorted()
+        let fullEntryDates = Array(Set(scheduledDates + (progress.map { [$0.expiresAt] } ?? [])
+            + scheduleSnapshot.verificationExpirations(after: now))).sorted()
+        let entryDates = interactive != nil
+            ? WidgetTimelinePolicy.interactiveEntryDates(now: now, departures: departures.map(\.departureDate),
+                expirations: (progress.map { [$0.expiresAt] } ?? [])
+                    + (guidanceExpiration.map { [$0] } ?? [])
+                    + scheduleSnapshot.verificationExpirations(after: now))
+            : fullEntryDates
         let unconfirmedDays = WidgetTimelinePolicy.unconfirmedTimesByDay(
-            schedules: shared?.specialSchedules ?? specialSchedules, dates: entryDates)
+            schedules: shared?.specialSchedules ?? currentSpecials, dates: entryDates)
+        SharedWidgetDiagnostics.record("Home Screen entry preparation started",
+            detail: "Run \(diagnosticRunID); \(entryDates.count) entries; \(departures.count) departures; \(interactive != nil ? "short interactive timeline" : "full timeline"); captured schedule snapshot")
         let entries = entryDates.map { entryDate in
+            if (interactive != nil && entryDate >= now.addingTimeInterval(WidgetTimelinePolicy.interactiveLifetime))
+                || WidgetPreparationPolicy.requiresRefresh(preparedAt: now, entryDate: entryDate) {
+                return PATCOTrainEntry(date: entryDate, refreshedAt: now, departures: [], catchStatuses: [:],
+                    routeTitle: routeTitle(origin: route.origin, destination: route.destination),
+                    specialScheduleTitle: nil, timeZone: patcoCalendar.timeZone, originId: route.origin?.id,
+                    reachabilityMode: nil, scheduleExpired: false, locationTimestamp: nil,
+                    locationFreshness: .unavailable, locationRequestFailed: false,
+                    routeRevision: preparedRevision, refreshRequired: true)
+            }
             var entry = makeEntry(
                 at: entryDate,
                 refreshedAt: now,
-                specialSchedules: specialSchedules,
+                specialSchedules: currentSpecials,
                 currentLocation: location,
                 loadedStore: store,
                 resolvedRoute: route,
                 sharedTrip: shared,
-                unconfirmedTimes: unconfirmedDays[patcoCalendar.startOfDay(for: entryDate)] ?? false
+                unconfirmedTimes: unconfirmedDays[patcoCalendar.startOfDay(for: entryDate)] ?? false,
+                scheduleSnapshot: scheduleSnapshot
             )
             entry.routeRevision = preparedRevision
+            entry.specialScheduleRevision = shared?.specialScheduleRevision ?? scheduleRevision
+            entry.scheduleUnverified = !scheduleSnapshot.isVerified(for: entryDate, at: entryDate)
+            let serviceDate = entry.departures.first?.serviceDate ?? entryDate
+            entry.scheduleStatus = scheduleSnapshot.widgetStatus(for: serviceDate, at: entryDate)
+            entry.schedulePDFURL = scheduleSnapshot.unappliedPDFURL(for: serviceDate)
+            entry.verificationRevision = verificationRevision
             entry.workingAction = progress.flatMap { $0.isActive(at: entryDate) ? $0.kind : nil }
+            entry.workingActionID = progress.flatMap { $0.isActive(at: entryDate) ? $0.id : nil }
             return entry
         }
+        SharedWidgetDiagnostics.record("Home Screen entries prepared",
+            detail: "Run \(diagnosticRunID); \(entries.count) entries in \(Date().timeIntervalSince(now)) sec")
         let hasUpcomingService = entries.contains { !$0.departures.isEmpty }
         let refresh = WidgetTimelinePolicy.nextRefresh(
             now: Date(), hasService: hasUpcomingService,
@@ -172,7 +237,8 @@ struct NextPATCOTrainWidgetProvider: AppIntentTimelineProvider {
             estimateTimestamp: shared?.guidance?.estimateFetchedAt,
             reachabilityEnabled: WidgetRefreshState.guidanceAllowed
         )
-        let nextRefresh = refresh.date
+        let nextRefresh = min((recoveryRefresh || interactive != nil) ? min(refresh.date, now.addingTimeInterval(60)) : refresh.date,
+                              scheduleSnapshot.nextCheck(after: now))
         let firstEntry = entries.first
         let pending = SharedWidgetReachabilityState.pending()
         let blocked = pending?.originId == route.origin?.id && pending != nil
@@ -191,12 +257,12 @@ struct NextPATCOTrainWidgetProvider: AppIntentTimelineProvider {
         SharedDiagnosticState.record(.homeScreen, origin: route.origin, destination: route.destination,
                                      revision: preparedRevision, nextRequestedAt: nextRefresh,
                                      location: location, travelEstimateSource: estimateSource,
-                                     appliedSpecialSchedules: specialSchedules.map { "\($0.title) (\($0.serviceDate.formatted(date: .abbreviated, time: .omitted)))" })
+                                     appliedSpecialSchedules: currentSpecials.map { "\($0.title) (\($0.serviceDate.formatted(date: .abbreviated, time: .omitted)))" })
         SharedWidgetDiagnostics.finishWidgetRun(
             diagnosticRunID,
             departureCount: entries.first?.departures.count,
             nextReloadAt: nextRefresh,
-            nextReloadReason: refresh.reason
+            nextReloadReason: recoveryRefresh ? "Cached recovery prepared; request full refresh" : refresh.reason
         )
         return Timeline(entries: entries, policy: .after(nextRefresh))
     }
@@ -207,7 +273,8 @@ struct NextPATCOTrainWidgetProvider: AppIntentTimelineProvider {
         store: PATCOScheduleStore,
         currentLocation: CLLocation?,
         force: Bool = false,
-        reloadWidgets: Bool = true
+        reloadWidgets: Bool = true,
+        deadline: Date? = nil
     ) async -> Bool {
         guard WidgetReachabilitySettings.isEnabled, let currentLocation,
               LocationGuidancePolicy.isUsable(currentLocation, maxAge: 180) else { return false }
@@ -234,18 +301,29 @@ struct NextPATCOTrainWidgetProvider: AppIntentTimelineProvider {
         // the chosen mode's ETA. A cached walking route avoids another request.
         let distance = currentLocation.distance(from: origin.location)
         if distance > 150 && distance <= 1.25 * 1_609.34 {
+            guard canStartMaps(deadline: deadline) else { return false }
             let walkingRefreshed = await WidgetTravelTimeEstimator.refresh(
                 mode: .walking, origin: origin, currentLocation: currentLocation, force: force)
             let resolved = WidgetCatchStatus.reachabilityMode(for: firstDeparture, currentLocation: currentLocation, now: date) ?? mode
             if resolved == .walking { return walkingRefreshed }
         }
         let resolvedMode = WidgetCatchStatus.reachabilityMode(for: firstDeparture, currentLocation: currentLocation, now: date) ?? mode
+        guard canStartMaps(deadline: deadline) else { return false }
         return await WidgetTravelTimeEstimator.refresh(
             mode: resolvedMode,
             origin: origin,
             currentLocation: currentLocation,
             force: force
         )
+    }
+
+    private func canStartMaps(deadline: Date?) -> Bool {
+        guard WidgetPreparationPolicy.canStartMaps(deadline: deadline) else {
+            SharedWidgetDiagnostics.record("Widget optional work skipped",
+                detail: "Preparation budget exhausted; using scheduled departures and existing valid guidance")
+            return false
+        }
+        return true
     }
 
     private var patcoCalendar: Calendar {
@@ -262,7 +340,8 @@ struct NextPATCOTrainWidgetProvider: AppIntentTimelineProvider {
         loadedStore: PATCOScheduleStore? = nil,
         resolvedRoute: (origin: Station?, destination: Station?)? = nil,
         sharedTrip: SharedTripState.Snapshot? = nil,
-        unconfirmedTimes: Bool? = nil
+        unconfirmedTimes: Bool? = nil,
+        scheduleSnapshot: SpecialScheduleSnapshot? = nil
     ) -> PATCOTrainEntry {
         let store = loadedStore ?? PATCOScheduleStore()
         if loadedStore == nil && !specialSchedules.isEmpty {
@@ -349,7 +428,11 @@ struct NextPATCOTrainWidgetProvider: AppIntentTimelineProvider {
                 guard catchStatuses[departure.id] != nil,
                       let result = shared?.catchResult(for: departure, at: date, enforceOneHourLimit: false) else { return nil }
                 return (departure.id, result.leaveBy)
-            })
+            }),
+            scheduleUnverified: !(scheduleSnapshot ?? SharedSpecialScheduleCache.snapshot()).isVerified(for: date, at: date),
+            specialScheduleRevision: shared?.specialScheduleRevision,
+            scheduleStatus: (scheduleSnapshot ?? SharedSpecialScheduleCache.snapshot()).widgetStatus(for: departures.first?.serviceDate ?? date, at: date),
+            schedulePDFURL: (scheduleSnapshot ?? SharedSpecialScheduleCache.snapshot()).unappliedPDFURL(for: departures.first?.serviceDate ?? date)
         )
     }
 
@@ -384,9 +467,15 @@ struct NextPATCOTrainWidgetProvider: AppIntentTimelineProvider {
         let calendar = patcoCalendar
         let dates = (-1...1).compactMap { calendar.date(byAdding: .day, value: $0, to: date) }
         let cached = SharedSpecialScheduleCache.schedules(matching: dates, calendar: calendar)
+        let startedAt = Date()
         let result = await SpecialScheduleRefreshDeadline.wait {
             await SharedSpecialScheduleCache.refreshIfNeeded(from: date, calendar: calendar, force: force)
         }
+        let reusedCache = result?.lastChecked.map { $0 < startedAt } ?? false
+        SharedWidgetDiagnostics.record("Widget special schedules prepared",
+            detail: result == nil
+                ? "4-second deadline reached; using \(cached.count) cached schedules; shared fetch may finish caching later"
+                : "\(reusedCache ? "Cached result reused" : "Refresh completed"); network failure \(result?.failed == true); \(result?.schedules.count ?? 0) available schedules")
         return result?.schedules ?? cached
     }
 

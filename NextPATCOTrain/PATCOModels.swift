@@ -22,7 +22,7 @@ struct PATCOFeed: Codable {
     }
 }
 
-struct Station: Codable, Identifiable, Hashable {
+struct Station: Codable, Identifiable, Hashable, Sendable {
     let id: String
     let code: String
     let name: String
@@ -114,11 +114,17 @@ struct Trip: Codable, Identifiable {
     let stopTimes: [StopTime]
 }
 
+enum PDFClockOccurrence: String, Codable, Sendable {
+    case first
+    case last
+}
+
 struct StopTime: Codable {
     let stopId: String
     let arrival: String
     let departure: String
     let sequence: Int
+    var clockOccurrence: PDFClockOccurrence? = nil
 }
 
 struct Departure: Identifiable, Codable {
@@ -191,10 +197,11 @@ struct ScheduleAdjustment: Codable {
     let originalDepartureDate: Date?
 }
 
-struct PATCOSpecialSchedule: Codable, Equatable {
-    struct ScheduledTrip: Codable, Equatable {
+struct PATCOSpecialSchedule: Codable, Equatable, Sendable {
+    struct ScheduledTrip: Codable, Equatable, Sendable {
         let directionId: Int
         let stopTimes: [String]
+        var clockOccurrence: PDFClockOccurrence? = nil
     }
 
     let title: String
@@ -205,7 +212,8 @@ struct PATCOSpecialSchedule: Codable, Equatable {
     var hasUnconfirmedTimes: Bool {
         trips.contains { trip in
             trip.stopTimes.contains { !$0.isEmpty && PATCOScheduleStore.scheduleDate(
-                serviceDate: serviceDate, timeString: $0, isSpecialSchedule: true) == nil }
+                serviceDate: serviceDate, timeString: $0, isSpecialSchedule: true,
+                clockOccurrence: trip.clockOccurrence) == nil }
         }
     }
 
@@ -218,7 +226,8 @@ struct PATCOSpecialSchedule: Codable, Equatable {
                 guard let hourText = time.split(separator: ":").first, let hours = Int(hourText), hours >= 0,
                       let day = calendar.date(byAdding: .day, value: hours / 24, to: calendar.startOfDay(for: serviceDate)),
                       calendar.isDate(day, inSameDayAs: date) else { return false }
-                return PATCOScheduleStore.scheduleDate(serviceDate: serviceDate, timeString: time, isSpecialSchedule: true) == nil
+                return PATCOScheduleStore.scheduleDate(serviceDate: serviceDate, timeString: time,
+                    isSpecialSchedule: true, clockOccurrence: trip.clockOccurrence) == nil
             }
         }
     }

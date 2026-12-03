@@ -24,8 +24,10 @@ private final class BoundedWidgetDirections {
         return await withCheckedContinuation { continuation in
             operation.continuation = continuation
             operation.timeout = Task {
-                do { try await Task.sleep(nanoseconds: 4_000_000_000) }
+                do { try await Task.sleep(nanoseconds: UInt64(WidgetPreparationPolicy.mapsTimeout * 1_000_000_000)) }
                 catch { return }
+                SharedWidgetDiagnostics.record("Widget Maps deadline reached",
+                    detail: "4-second limit; cancelling directions and retaining existing valid guidance or scheduled times")
                 operation.directions.cancel()
                 operation.finish(nil)
             }
@@ -58,7 +60,8 @@ enum WidgetTravelTimeEstimator {
         currentLocation: CLLocation,
         force: Bool
     ) async -> Bool {
-        let key = "\(origin.id)|\(mode)|\(SharedRouteCoordinator.current()?.revision ?? -1)|\(currentLocation.coordinate.latitude)|\(currentLocation.coordinate.longitude)|\(force)"
+        let revision = await SharedStorageExecutor.run { SharedRouteCoordinator.current()?.revision }
+        let key = "\(origin.id)|\(mode)|\(revision ?? -1)|\(currentLocation.coordinate.latitude)|\(currentLocation.coordinate.longitude)|\(force)"
         if let pending = pendingEstimates[key] { return await pending.value }
         let task = Task { @MainActor in
             await performRefresh(mode: mode, origin: origin, currentLocation: currentLocation, force: force)
@@ -73,7 +76,7 @@ enum WidgetTravelTimeEstimator {
                                        currentLocation: CLLocation, force: Bool) async -> Bool {
         guard WidgetReachabilitySettings.isEnabled else { return false }
         let requestID = mode == .walking ? walkingRequests.begin() : drivingRequests.begin()
-        let requestRevision = SharedRouteCoordinator.current()?.revision
+        let requestRevision = await SharedStorageExecutor.run { SharedRouteCoordinator.current()?.revision }
         let requestStartedAt = Date()
         let distanceToStation = currentLocation.distance(from: origin.location)
         let cacheMode: SharedTravelTimeEstimateCache.Mode
@@ -82,14 +85,18 @@ enum WidgetTravelTimeEstimator {
         switch mode {
         case .walking:
             guard distanceToStation > 150 else {
-                SharedTravelTimeEstimateCache.clear(mode: .walking)
+                _ = await SharedStorageExecutor.run {
+                    SharedTravelTimeEstimateCache.clear(mode: .walking, ifNotNewerThan: requestStartedAt)
+                }
                 return false
             }
             cacheMode = .walking
             transportType = .walking
         case .driving:
             guard distanceToStation > 150 else {
-                SharedTravelTimeEstimateCache.clear(mode: .driving)
+                _ = await SharedStorageExecutor.run {
+                    SharedTravelTimeEstimateCache.clear(mode: .driving, ifNotNewerThan: requestStartedAt)
+                }
                 return false
             }
             cacheMode = .driving
@@ -119,7 +126,8 @@ enum WidgetTravelTimeEstimator {
         }
         guard WidgetReachabilitySettings.isEnabled, !Task.isCancelled,
               (mode == .walking ? walkingRequests.accepts(requestID) : drivingRequests.accepts(requestID)),
-              let route = SharedRouteCoordinator.current(), route.revision == requestRevision, route.originId == origin.id,
+              let route = await SharedStorageExecutor.run({ SharedRouteCoordinator.current() }),
+              route.revision == requestRevision, route.originId == origin.id,
               let latestLocation = SharedCurrentLocationCache.location(),
               LocationGuidancePolicy.isUsable(latestLocation, maxAge: 180),
               latestLocation.distance(from: currentLocation) < (mode == .walking ? 50 : 100) else {
@@ -128,16 +136,18 @@ enum WidgetTravelTimeEstimator {
             return false
         }
 
-        let saved = SharedTravelTimeEstimateCache.save(
+        guard let minutes = SharedCacheValidation.travelMinutes(seconds: travelTime.expectedTravelTime),
+              travelTime.distance.isFinite, travelTime.distance >= 0 else { return false }
+        let saved = await SharedStorageExecutor.run { SharedTravelTimeEstimateCache.save(
             mode: cacheMode,
             origin: origin,
             currentLocation: currentLocation,
-            minutes: max(1, Int(ceil(travelTime.expectedTravelTime / 60))),
+            minutes: minutes,
             routeDistanceMeters: travelTime.distance,
             requestStartedAt: requestStartedAt
-        )
+        ) }
         SharedWidgetDiagnostics.record(saved ? "Widget Maps estimate saved" : "Widget Maps estimate not saved",
-            detail: "\(cacheMode.rawValue); \(max(1, Int(ceil(travelTime.expectedTravelTime / 60)))) min; route revision \(requestRevision.map(String.init) ?? "none")")
+            detail: "\(cacheMode.rawValue); \(minutes) min; route revision \(requestRevision.map(String.init) ?? "none")")
         return saved
     }
 }

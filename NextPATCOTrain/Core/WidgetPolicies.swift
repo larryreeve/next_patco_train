@@ -55,14 +55,9 @@ enum WidgetActionProgress {
     private static func locked<T>(directory: URL?, body: (URL) -> T?) -> T? {
         guard let root = directory ?? FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: WidgetReachabilitySettings.suiteName) else { return nil }
-        do { try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true) }
-        catch { return nil }
-        let fd = open(root.appendingPathComponent("widget-action.lock").path, O_CREAT | O_RDWR, S_IRUSR | S_IWUSR)
-        guard fd >= 0 else { return nil }
-        defer { close(fd) }
-        guard flock(fd, LOCK_EX) == 0 else { return nil }
-        defer { flock(fd, LOCK_UN) }
-        return body(root.appendingPathComponent("widget-action.json"))
+        return try? SharedRoutePersistence.withCoordinatedAccess(root: root, lockName: "widget-action.lock") {
+            body(root.appendingPathComponent("widget-action.json"))
+        }
     }
 
     private static func read(_ file: URL) -> Ticket? {
@@ -87,6 +82,12 @@ enum WidgetActionProgress {
                 return ticket
             } catch { return nil }
         }
+    }
+
+    static func isCurrentPresentation(ticketID: UUID?, kind: Kind?, now: Date = Date(),
+                                      directory: URL? = nil) -> Bool {
+        let active = current(now: now, directory: directory)
+        return active?.id == ticketID && active?.kind == kind
     }
 
     static func finish(_ ticket: Ticket, directory: URL? = nil) {
@@ -123,6 +124,17 @@ enum WidgetDepartureSelection {
 }
 
 enum WidgetTimelinePolicy {
+    static let interactiveLifetime: TimeInterval = 30 * 60
+
+    static func interactiveEntryDates(now: Date, departures: [Date], expirations: [Date]) -> [Date] {
+        let end = now.addingTimeInterval(interactiveLifetime)
+        let midnight = PATCOClock.calendar.date(byAdding: .day, value: 1,
+            to: PATCOClock.calendar.startOfDay(for: now))
+        let changes = departures.map { $0.addingTimeInterval(1) } + expirations
+            + (midnight.map { [$0] } ?? [])
+        return Array(Set([now, end] + changes.filter { $0 > now && $0 < end })).sorted()
+    }
+
     static func shouldAttemptLocation(lastAttempt: Date?, now: Date, manual: Bool,
                                       lastSuccessfulLocation: Date? = nil) -> Bool {
         guard !manual, let lastAttempt else { return true }
@@ -151,15 +163,12 @@ enum WidgetTimelinePolicy {
                             estimateTimestamp: Date? = nil,
                             reachabilityEnabled: Bool = true) -> (date: Date, reason: String) {
         guard hasService else { return (now.addingTimeInterval(1800), "No upcoming service") }
-        guard reachabilityEnabled else { return (now.addingTimeInterval(900), "Schedule-only refresh") }
-        guard hasGuidance, let locationTimestamp,
-              (0...180).contains(now.timeIntervalSince(locationTimestamp)) else {
-            return (now.addingTimeInterval(300), "Reachability unavailable; bounded retry")
+        // Guidance expires in precomputed entries, not through a budgeted provider reload.
+        // Repeated 1-5 minute requests can exhaust the daily WidgetKit refresh budget.
+        if reachabilityEnabled {
+            return (now.addingTimeInterval(900), "Travel guidance refresh; guidance expires in timeline")
         }
-        // Future entries still expire stale guidance if WidgetKit delays this request.
-        let expiry = min(locationTimestamp.addingTimeInterval(181),
-                         estimateTimestamp?.addingTimeInterval(300) ?? .distantFuture)
-        return (max(now.addingTimeInterval(60), expiry), "Reachability freshness refresh")
+        return (now.addingTimeInterval(1800), "Routine schedule refresh; guidance expires in timeline")
     }
     static func entryDates(now: Date, departures: [Date], guidanceExpiration: Date? = nil) -> [Date] {
         let end = now.addingTimeInterval(24 * 60 * 60)
@@ -172,6 +181,56 @@ enum WidgetTimelinePolicy {
         let midnights = (1...2).compactMap { calendar.date(byAdding: .day, value: $0, to: startOfDay) }
             .filter { $0 > now && $0 <= end }
         return Array(Set(changes + earlyUpdates + fallbackUpdates + expiry + midnights)).sorted()
+    }
+}
+
+enum WidgetPreparationPolicy {
+    static let optionalWorkBudget: TimeInterval = 12
+    static let mapsTimeout: TimeInterval = 4
+    static let timelineLifetime: TimeInterval = 24 * 60 * 60
+
+    static func canStartMaps(deadline: Date?, now: Date = Date()) -> Bool {
+        deadline.map { $0.timeIntervalSince(now) >= mapsTimeout } ?? true
+    }
+
+    static func requiresRefresh(preparedAt: Date, entryDate: Date) -> Bool {
+        entryDate.timeIntervalSince(preparedAt) >= timelineLifetime
+    }
+}
+
+/// Tracks preparation, not rendering: WidgetKit does not acknowledge an on-screen redraw.
+struct WidgetTimelineRecovery {
+    let kind: String
+    let build: String
+    let defaults: UserDefaults
+
+    struct Attempt {
+        let id: String
+        let useCachedData: Bool
+    }
+
+    init(kind: String, build: String? = nil, defaults: UserDefaults? = nil) {
+        self.kind = kind
+        self.build = build ?? "\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown").\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown")"
+        self.defaults = defaults ?? UserDefaults(suiteName: WidgetReachabilitySettings.suiteName) ?? .standard
+    }
+
+    private var preparedKey: String { "widgetRecovery.\(kind).preparedBuild" }
+    private var attemptKey: String { "widgetRecovery.\(kind).pendingAttempt" }
+
+    func begin() -> Attempt {
+        let useCachedData = defaults.string(forKey: preparedKey) != build
+            || defaults.string(forKey: attemptKey) != nil
+        let attempt = Attempt(id: UUID().uuidString, useCachedData: useCachedData)
+        defaults.set(attempt.id, forKey: attemptKey)
+        return attempt
+    }
+
+    func complete(_ attempt: Attempt) {
+        // A superseded completion must not clear a newer, unfinished request.
+        guard defaults.string(forKey: attemptKey) == attempt.id else { return }
+        defaults.set(build, forKey: preparedKey)
+        defaults.removeObject(forKey: attemptKey)
     }
 }
 
