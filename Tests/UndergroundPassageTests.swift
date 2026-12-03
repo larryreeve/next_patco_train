@@ -201,21 +201,24 @@ final class UndergroundPassageTests: XCTestCase {
             try? FileManager.default.removeItem(at: directory)
             defaults.removePersistentDomain(forName: name)
         }
-        let stations = (0..<4).map { index in
-            Station(id: String(10 + index), code: String(10 + index), name: "Stop \(index)",
-                    latitude: 40 + Double(index) * 400 / 111_195, longitude: -75, zone: "6", url: "")
+        let stations: [Station] = (0..<4).map { index -> Station in
+            let latitude = 40.0 + Double(index) * (400.0 / 111_195.0)
+            return Station(id: String(10 + index), code: String(10 + index), name: "Stop \(index)",
+                    latitude: latitude, longitude: -75, zone: "6", url: "")
         }
         let geometry = PATCOTrackGeometry(shapes: [stations.map { [$0.latitude, $0.longitude] }])
         _ = try XCTUnwrap(SharedRouteCoordinator.commit(originId: "10", destinationId: "13",
             manual: true, now: base, directory: directory))
         let routes = JourneyRouteStore.live(directory: directory)
         var now = base
+        let stops: [JourneyProgressSession.Stop] = stations.dropFirst().enumerated().map { offset, station in
+            let arrival = base.addingTimeInterval(Double(offset + 1) * 120.0)
+            return JourneyProgressSession.Stop(name: station.name, arrival: arrival)
+        }
         let session = JourneyProgressSession(key: name,
             deepLink: "patconext://departure?origin=10&destination=13&departure=\(base.timeIntervalSince1970)",
             originName: stations[0].name, destinationName: stations[3].name, departure: base,
-            arrival: base.addingTimeInterval(600), stops: stations.dropFirst().enumerated().map {
-                .init(name: $0.element.name, arrival: base.addingTimeInterval(Double($0.offset + 1) * 120))
-            })
+            arrival: base.addingTimeInterval(600), stops: stops)
         let store = TripProgressStore(defaults: defaults, routes: routes, geometry: geometry, now: { now })
         await store.begin(session)
         await store.record(fix(stations[0].coordinate, time: 0, accuracy: 5, speed: 0), stations: stations)
