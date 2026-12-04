@@ -54,6 +54,9 @@ Visible app name:
 
 Release status:
 
+- Development now continues on `version-1.5`, created from `main` after merging released 1.4 on December 3, 2026. App and widget marketing versions are `1.5.0`. Build number remains 112 until the next deployment assigns a new unused number; no 1.5 build has been uploaded or released.
+- Bluetooth remains disabled until explicitly enabled and validated for a future build. Creating the 1.5 branch does not enable Bluetooth features or permission prompts.
+
 - Apple approved `1.2.0 (3)` on October 2, 2026, as reported by the app owner. Approval does not by itself confirm that the version is publicly available.
 - The `version-1.2` release baseline was merged into `main` through GitHub PR #2. Preserve that branch at version `1.2.0`, build `3`.
 - Apple approved and publicly released version `1.3`, as confirmed by the app owner. The release configuration is `1.3.0 (4)` on `version-1.3`.
