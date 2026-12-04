@@ -58,8 +58,8 @@ Release status:
 - The `version-1.2` release baseline was merged into `main` through GitHub PR #2. Preserve that branch at version `1.2.0`, build `3`.
 - Apple approved and publicly released version `1.3`, as confirmed by the app owner. The release configuration is `1.3.0 (4)` on `version-1.3`.
 - Version 1.3 was merged into `main` through PR #3 and tagged `v1.3.0`. Preserve that tag and the released assets.
-- Development continues on `version-1.4`, branched from the merged 1.3 release. The current candidate is `1.4.0 (112)`.
-- Build 112 was uploaded on December 2, 2026. App Store Connect subsequently showed `Ready to Submit` in TestFlight. The 1.4.0 Distribution page still showed no selectable build in the owner's latest screenshots; review submission, approval, and public release are not confirmed. Do not tag this candidate as a released version or replace the 1.3 baseline.
+- Apple approved and publicly released version 1.4, as confirmed by the app owner on December 3, 2026. The release configuration is `1.4.0 (112)` on `version-1.4`; build 112 was uploaded on December 2, 2026.
+- The GitHub release is `v1.4.0`. Preserve `v1.3.0` and its assets as historical records. The release source includes the build 112 implementation plus a test-only compiler compatibility fix; that fix does not change the shipped app binary.
 
 Current marketing version:
 
@@ -718,14 +718,14 @@ Current filename convention:
 - Investigate timely automatic widget location delivery separately from cache duration. Prebuilt entries do not run location requests, and requested provider reloads are not guaranteed timers. Do not describe a longer cache window as a fix for delayed execution.
 - Automatic underground arrival remains best-effort; use manual Home Screen route reversal when location uncertainty prevents confirmation. Any future automatic inference must be validated against premature reversal and neighboring-station ambiguity.
 
-### 1.4 Candidate Scope
+### 1.4 Released Scope
 
 - Start from released version 1.3, preserving App Group identifiers, bundle identifiers, widget kinds, saved routes, and migration behavior.
 - Prioritize the special-schedule PDF compatibility fix affecting 1.3 and earlier, with per-day failure isolation, cache recovery, and actionable diagnostics.
-- Keep 1.3 metadata and screenshots unchanged as historical assets. Candidate metadata and screenshots are under `AppStoreData/Version-1.4.0`.
+- Keep 1.3 metadata and screenshots unchanged as historical assets. Release metadata and screenshots are under `AppStoreData/Version-1.4.0`.
 - Include refreshed station information, feedback, last-train planning/reminders, trip presentation, and widget refresh reliability. Required-upgrade policy is channel-specific and currently disabled for both App Store and TestFlight; publishing source does not enable enforcement.
 - Bluetooth station detection and survey code are retained for a later release, but are unavailable in 1.4. Do not define `PATCO_BLUETOOTH_ENABLED`: exclude CoreBluetooth API usage at compile time, hide Bluetooth UI, and never request Bluetooth permission, including when tracking starts. Future survey work retains the 50,000-event capture limit.
-- Build 112 is uploaded, not a confirmed public release. Uploading a build or pushing this branch does not submit it for App Review.
+- Public release is confirmed by the app owner on December 3, 2026. Apple approval does not establish completion of every local QA checklist item.
 
 ### 1.4 Widget Interaction and Verification
 
@@ -735,6 +735,7 @@ Current filename convention:
 - Keep reachability freshness independent of special-schedule verification. Location unavailable must not masquerade as an invitation to refresh already-available guidance.
 - Build 111 passed 246 core tests and 52 UI tests each on iOS 27.0 and iOS 18.5. Its older-simulator suite required a clean test rebuild; retain the failed attempt and subsequent passing evidence in `Tests/release/BUILD_111_RESULTS.md`.
 - Build 112's warning changes passed 247 core tests, with one optional live-network test skipped, plus app/widget Release build and signed archive checks. The full UI matrix was not rerun for 112. Both archived binaries were checked for absent Bluetooth API references.
+- Post-upload test-only commit `27ff224` simplifies Swift type inference for the CI compiler. All five affected tests passed locally. GitHub run `47140640180` initially could not acquire a hosted runner; its retry passed regression checks and the app/widget build, but the overall retry ended cancelled. Do not describe this as a fully green CI run.
 - December 2 and 3 PDFs were downloaded, parsed, and verified as applied during build 111 checks. These observations are dated test evidence, not a guarantee about later website changes.
 - Physical 1.3-to-1.4 upgrade preservation, real-device WidgetKit delivery, iOS 17 runtime coverage, and final distribution-build QA remain separate release checks.
 
@@ -798,7 +799,7 @@ and retains its result bundle. The ride replay reconstructs missing coordinates
 and is not ground-truth location validation; physical-device checks below still apply.
 
 1. Confirm every app and widget target uses `MARKETING_VERSION = 1.4.0`.
-2. Set `CURRENT_PROJECT_VERSION` to an unused App Store Connect build number. Current uploaded candidate: `112`; verify availability and increment for the next upload.
+2. Set `CURRENT_PROJECT_VERSION` to an unused App Store Connect build number. Released 1.4 build: `112`; verify availability and increment for the next upload.
 3. Perform release QA on a physical device or TestFlight build. Cover special schedules, future-date planning, location permission states, current-station departures, walking and driving catch guidance, destination-arrival route reversal, Home Screen and Lock Screen widgets, and Lock Screen Live Activities.
    - Include repeated destination changes back to the original destination, return-trip tracking, permission revocation while the app is closed, uncertain underground fixes with neighboring-station ambiguity, foreground and locked-screen route reversal without notifications, delayed widget reloads across midnight, poor connectivity, and Live Activity expiration. These background/device scenarios remain release QA requirements; simulator compilation and command-line checks do not establish their behavior. Use the arrival and widget logs for physical-device validation.
 4. Create the iOS `1.4.0` version in App Store Connect and update the subtitle, promotional text, description, keywords, What’s New text, screenshots, support URL, privacy policy, age rating, availability, and App Review contact information.
