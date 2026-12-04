@@ -1,12 +1,12 @@
 # Next PATCO Train Privacy Policy
 
-Effective date: November 25, 2026
+Effective date: November 27, 2026
 
-Next PATCO Train does not send your device location or trip history to the developer.
+Next PATCO Train does not automatically send your location or trip history to the developer.
 
 ## Optional feedback
 
-If you choose Send Feedback, your message, feedback type, app version, and iOS version are sent to the developer through a third-party service provider that processes and delivers submissions.
+If you choose Send Feedback, your message, feedback type, app version, and iOS version are sent to the developer through Formspree, which processes and delivers submissions under its [privacy policy](https://formspree.io/legal/privacy-policy/).
 
 The app does not attach your device location or trip history to feedback submissions. Avoid including personal or sensitive information in your message.
 
@@ -17,7 +17,8 @@ The app may use your device location, with your permission, to estimate whether 
 
 Location information is processed on your device and may be stored locally to support widgets and trip progress. It is not sent to the developer, sold, or used for advertising tracking.
 
-The app may use Apple Maps/MapKit services to calculate walking or driving estimates to a station. Those requests are handled by Apple according to Apple’s privacy practices.
+The app may use Apple Maps/MapKit services to calculate walking or driving estimates to a station. Those requests are handled by Apple according to Apple's privacy practices.
+
 
 
 
@@ -29,4 +30,4 @@ Next PATCO Train is an unofficial app and is not affiliated with or endorsed by 
 
 ## Feedback
 
-For suggestions, please use the send feedback option in the app.
+For support, questions, or suggestions, use Send Feedback in the app or open an issue on this GitHub repository.

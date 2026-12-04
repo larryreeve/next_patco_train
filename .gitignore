@@ -1,4 +1,6 @@
 .DS_Store
+# Private Apple API signing keys
+*.p8
 DerivedData*/
 build/
 build.stale-*/
@@ -6,3 +8,9 @@ build.stale-*/
 xcuserdata/
 AppStoreScreenshots/**/*.mp4
 AppStoreData/**/*.mp4
+
+# Local test builds and ad-hoc visual previews
+.build/
+.swiftpm/
+*-preview.png
+TestResults/

@@ -234,7 +234,7 @@ private struct PATCOSiriScheduleService {
         }
 
         let location = await SiriLocationProvider.currentLocation()
-        let route = selectedRoute(in: store, currentLocation: location)
+        let route = await selectedRoute(in: store, currentLocation: location)
         let specialScheduleTitle = specialSchedules.first {
             calendar.isDate($0.serviceDate, inSameDayAs: now)
         }?.title
@@ -251,12 +251,13 @@ private struct PATCOSiriScheduleService {
         await SharedSpecialScheduleCache.refreshIfNeeded(from: date, calendar: calendar).schedules
     }
 
-    private func selectedRoute(in store: PATCOScheduleStore, currentLocation: CLLocation?) -> (origin: Station, destination: Station)? {
-        if let route = SharedRouteCoordinator.selectedStations(in: store.stations) {
+    private func selectedRoute(in store: PATCOScheduleStore, currentLocation: CLLocation?) async -> (origin: Station, destination: Station)? {
+        let stations = store.stations
+        if let route = await SharedStorageExecutor.run({ SharedRouteCoordinator.selectedStations(in: stations) }) {
             return route
         }
         let routePair: (first: Station?, second: Station?)
-        if let savedRoute = SharedRouteDefaults.savedRoute() {
+        if let savedRoute = RoutePreferences.live.cachedRoute() {
             let origin = store.station(for: savedRoute.originId)
             let destination = store.station(for: savedRoute.destinationId)
             routePair = origin != nil && destination != nil && origin != destination
@@ -270,7 +271,7 @@ private struct PATCOSiriScheduleService {
             return nil
         }
 
-        if let journeyDestinationId = SharedRouteDefaults.journeyDestinationId(),
+        if let journeyDestinationId = RoutePreferences.live.journeyDestinationId(),
            journeyDestinationId == firstStation.id || journeyDestinationId == secondStation.id {
             return journeyDestinationId == firstStation.id
                 ? (secondStation, firstStation)

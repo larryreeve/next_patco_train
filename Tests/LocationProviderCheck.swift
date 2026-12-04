@@ -1,89 +1,92 @@
+#if SWIFT_PACKAGE
+@testable import PATCOLogic
+#endif
+import XCTest
 import Foundation
 import CoreLocation
 
-@main
 struct LocationProviderCheck {
-    static func main() {
+    static func run() {
         let env = LocationTestEnvironment()
         let provider = env.provider()
-        precondition(env.manager.delegate === provider)
-        precondition(env.manager.distanceFilter == 25)
+        XCTAssertTrue(env.manager.delegate === provider)
+        XCTAssertTrue(env.manager.distanceFilter == 25)
         provider.requestLocation()
-        precondition(env.manager.requests == 1 && provider.currentLocation == nil)
+        XCTAssertTrue(env.manager.requests == 1 && provider.currentLocation == nil)
         env.now += 4
         env.manager.send([env.fix(secondsAgo: 2), env.fix()])
-        precondition(provider.currentLocation?.timestamp == env.now && provider.lastUpdatedAt == env.now)
+        XCTAssertTrue(provider.currentLocation?.timestamp == env.now && provider.lastUpdatedAt == env.now)
         env.manager.fail(.locationUnknown)
-        precondition(provider.errorMessage != nil && env.errors == 1)
+        XCTAssertTrue(provider.errorMessage != nil && env.errors == 1)
         env.manager.send([env.fix()])
-        precondition(provider.errorMessage == nil)
+        XCTAssertTrue(provider.errorMessage == nil)
         provider.startUpdatingLocation()
-        precondition(env.manager.running)
-        precondition(env.manager.distanceFilter == kCLDistanceFilterNone)
-        precondition(env.manager.desiredAccuracy == kCLLocationAccuracyBest)
-        precondition(!env.manager.pausesLocationUpdatesAutomatically, "Stationary foreground fixes must not be filtered or paused")
+        XCTAssertTrue(env.manager.running)
+        XCTAssertTrue(env.manager.distanceFilter == kCLDistanceFilterNone)
+        XCTAssertTrue(env.manager.desiredAccuracy == kCLLocationAccuracyBest)
+        XCTAssertTrue(!env.manager.pausesLocationUpdatesAutomatically, "Stationary foreground fixes must not be filtered or paused")
         provider.beginJourneyTracking()
         let deadline = provider.journeyTrackingDeadline!
-        precondition(deadline == env.now.addingTimeInterval(7200))
-        precondition(env.manager.allowsBackgroundLocationUpdates)
-        precondition(env.manager.distanceFilter == kCLDistanceFilterNone)
-        precondition(!env.manager.pausesLocationUpdatesAutomatically)
+        XCTAssertTrue(deadline == env.now.addingTimeInterval(7200))
+        XCTAssertTrue(env.manager.allowsBackgroundLocationUpdates)
+        XCTAssertTrue(env.manager.distanceFilter == kCLDistanceFilterNone)
+        XCTAssertTrue(!env.manager.pausesLocationUpdatesAutomatically)
         provider.beginJourneyTracking()
-        precondition(env.trackingChanges.count == 1)
+        XCTAssertTrue(env.trackingChanges.count == 1)
         provider.isInBackground = true
         provider.stopUpdatingLocation()
-        precondition(env.manager.running)
-        precondition(!env.manager.pausesLocationUpdatesAutomatically, "Bounded journey tracking must continue through stops")
+        XCTAssertTrue(env.manager.running)
+        XCTAssertTrue(!env.manager.pausesLocationUpdatesAutomatically, "Bounded journey tracking must continue through stops")
         var callbacks = 0
         provider.onLocationUpdate = { _ in callbacks += 1 }
         env.manager.send([env.fix()])
-        precondition(callbacks == 1)
+        XCTAssertTrue(callbacks == 1)
         env.now = deadline
         let timeout = env.timeout!
         timeout()
-        precondition(env.timeoutCancelled && !env.manager.running)
-        precondition(provider.journeyTrackingDeadline == nil && !env.manager.allowsBackgroundLocationUpdates)
-        precondition(env.manager.distanceFilter == 25 && env.trackingChanges.count == 2)
-        precondition(env.manager.pausesLocationUpdatesAutomatically)
+        XCTAssertTrue(env.timeoutCancelled && !env.manager.running)
+        XCTAssertTrue(provider.journeyTrackingDeadline == nil && !env.manager.allowsBackgroundLocationUpdates)
+        XCTAssertTrue(env.manager.distanceFilter == 25 && env.trackingChanges.count == 2)
+        XCTAssertTrue(env.manager.pausesLocationUpdatesAutomatically)
         env.manager.authorize(.authorizedAlways)
-        precondition(!env.manager.running)
+        XCTAssertTrue(!env.manager.running)
         provider.isInBackground = false
         provider.startUpdatingLocation()
         provider.beginJourneyTracking()
         env.manager.authorize(.denied)
-        precondition(!env.manager.running && !env.manager.allowsBackgroundLocationUpdates)
-        precondition(provider.currentLocation == nil && provider.lastUpdatedAt == nil && env.cacheClears == 1)
-        precondition(provider.journeyTrackingDeadline == nil)
+        XCTAssertTrue(!env.manager.running && !env.manager.allowsBackgroundLocationUpdates)
+        XCTAssertTrue(provider.currentLocation == nil && provider.lastUpdatedAt == nil && env.cacheClears == 1)
+        XCTAssertTrue(provider.journeyTrackingDeadline == nil)
         let requests = env.manager.requests
         env.manager.send([env.fix()])
         provider.requestLocation()
         provider.beginJourneyTracking()
-        precondition(provider.currentLocation == nil && env.manager.requests == requests)
-        precondition(provider.journeyTrackingDeadline == nil)
+        XCTAssertTrue(provider.currentLocation == nil && env.manager.requests == requests)
+        XCTAssertTrue(provider.journeyTrackingDeadline == nil)
         env.manager.authorize(.notDetermined)
         provider.requestLocation()
-        precondition(env.manager.permissionRequests == 1)
+        XCTAssertTrue(env.manager.permissionRequests == 1)
         env.manager.authorize(.restricted)
         provider.startUpdatingLocation()
-        precondition(!env.manager.running)
+        XCTAssertTrue(!env.manager.running)
         env.manager.authorize(.authorizedAlways)
         provider.beginJourneyTracking()
         provider.endJourneyTracking()
-        precondition(env.manager.running && !env.manager.allowsBackgroundLocationUpdates)
-        precondition(env.manager.distanceFilter == kCLDistanceFilterNone && !env.manager.pausesLocationUpdatesAutomatically)
+        XCTAssertTrue(env.manager.running && !env.manager.allowsBackgroundLocationUpdates)
+        XCTAssertTrue(env.manager.distanceFilter == kCLDistanceFilterNone && !env.manager.pausesLocationUpdatesAutomatically)
         provider.isInBackground = true
         provider.stopUpdatingLocation()
-        precondition(!env.manager.running)
-        precondition(env.manager.distanceFilter == 25 && env.manager.pausesLocationUpdatesAutomatically)
+        XCTAssertTrue(!env.manager.running)
+        XCTAssertTrue(env.manager.distanceFilter == 25 && env.manager.pausesLocationUpdatesAutomatically)
         for code in [CLError.Code.denied, .network, .headingFailure] {
             env.manager.fail(code)
-            precondition(provider.errorMessage != nil)
+            XCTAssertTrue(provider.errorMessage != nil)
         }
         let reloads = env.widgetReloads
         let changes = env.trackingChanges.count
         provider.endJourneyTracking()
-        precondition(env.trackingChanges.count == changes + 1 && env.trackingChanges.last! == nil)
-        precondition(env.widgetReloads == reloads)
+        XCTAssertTrue(env.trackingChanges.count == changes + 1 && env.trackingChanges.last! == nil)
+        XCTAssertTrue(env.widgetReloads == reloads)
         checkBatchDelivery()
         checkAdaptiveSampling()
         checkSharedRouteReconciliation()
@@ -91,7 +94,80 @@ struct LocationProviderCheck {
         checkSessionExpiry()
         checkExpirationCheckBudget()
         checkTripTrackingBudget()
+        checkAutomaticRequestCoalescing()
         print("Location provider checks passed: ordered batch delivery, delayed callbacks, errors, permissions, expiry, shared-route revision reconciliation and tracking cleanup")
+    }
+
+    private static func checkAutomaticRequestCoalescing() {
+        for authorizationFirst in [false, true] {
+            let env = LocationTestEnvironment()
+            let provider = env.provider()
+            if authorizationFirst { provider.authorizationDidChange() }
+            provider.refreshForForeground()
+            provider.requestLocation(force: false) // Initial data refresh.
+            provider.refreshForForeground() // Scene activation after appearance.
+            provider.requestLocation(force: false)
+            provider.authorizationDidChange()
+            XCTAssertEqual(env.manager.starts, 1, "Startup paths must share one continuous location stream")
+            XCTAssertEqual(env.manager.requests, 1, "Startup paths must share one immediate fix request")
+
+            var delivered = 0
+            provider.onLocationUpdate = { _ in delivered += 1 }
+            env.now += 1
+            env.manager.send([env.fix()])
+            env.now += 1
+            env.manager.send([env.fix()])
+            provider.requestLocation(force: false)
+            XCTAssertEqual(delivered, 2, "Request coalescing must not suppress distinct station observations")
+            XCTAssertEqual(env.manager.requests, 1)
+            provider.requestLocation()
+            XCTAssertEqual(env.manager.requests, 2, "Explicit actions must request a fresh fix immediately")
+            env.now += 15
+            provider.refreshForForeground()
+            XCTAssertEqual(env.manager.requests, 2, "A usable 15-second reading should be reused")
+            env.now += 0.1
+            provider.requestLocation(force: false)
+            XCTAssertEqual(env.manager.requests, 3, "Stale guidance must allow another request")
+
+            env.manager.authorize(.denied)
+            provider.refreshForForeground()
+            XCTAssertEqual(env.manager.requests, 3)
+            XCTAssertFalse(env.manager.running)
+            env.manager.authorize(.authorizedAlways)
+            provider.refreshForForeground()
+            XCTAssertEqual(env.manager.requests, 4, "Restoring permission must not retain the old request gate")
+            XCTAssertEqual(env.manager.starts, 2)
+        }
+
+        let env = LocationTestEnvironment()
+        let provider = env.provider()
+        provider.refreshForForeground()
+        env.manager.fail(.locationUnknown)
+        env.now += 14
+        provider.requestLocation(force: false)
+        XCTAssertEqual(env.manager.requests, 1, "An error must not create a startup retry burst")
+        env.now += 1
+        provider.requestLocation(force: false)
+        XCTAssertEqual(env.manager.requests, 2, "A missing callback or error must not block retries indefinitely")
+        env.manager.send([env.fix(accuracy: 1000)])
+        env.now += 15
+        provider.requestLocation(force: false)
+        XCTAssertEqual(env.manager.requests, 3, "An inaccurate fix is not reusable guidance")
+        env.now -= 60
+        provider.requestLocation(force: false)
+        XCTAssertEqual(env.manager.requests, 4, "A clock rollback must not trap the request gate")
+        provider.isInBackground = true
+        provider.stopUpdatingLocation()
+        provider.refreshForForeground()
+        XCTAssertEqual(env.manager.starts, 2)
+        XCTAssertEqual(env.manager.requests, 5, "Returning after updates stopped may request immediately")
+        provider.beginJourneyTracking()
+        provider.isInBackground = true
+        provider.stopUpdatingLocation()
+        XCTAssertTrue(env.manager.running, "Coalescing must not stop active journey tracking")
+        provider.refreshForForeground()
+        XCTAssertEqual(env.manager.starts, 2, "An active background journey must not restart its stream")
+        XCTAssertEqual(env.manager.requests, 5)
     }
 
     private static func checkTripTrackingBudget() {
@@ -99,19 +175,19 @@ struct LocationProviderCheck {
         let provider = env.provider()
         provider.startUpdatingLocation()
         provider.beginJourneyTracking()
-        precondition(provider.journeyTrackingDeadline == env.now.addingTimeInterval(7200))
+        XCTAssertTrue(provider.journeyTrackingDeadline == env.now.addingTimeInterval(7200))
         env.session = JourneyProgressSession(key: "budget", deepLink: "", originName: "A", destinationName: "B",
             departure: env.now, arrival: env.now.addingTimeInterval(1200), stops: [])
         provider.beginJourneyTracking()
         let deadline = env.now.addingTimeInterval(1800)
-        precondition(provider.journeyTrackingDeadline == deadline)
+        XCTAssertTrue(provider.journeyTrackingDeadline == deadline)
         let changes = env.trackingChanges.count
         env.now += 30
         provider.beginJourneyTracking()
-        precondition(provider.journeyTrackingDeadline == deadline && env.trackingChanges.count == changes)
+        XCTAssertTrue(provider.journeyTrackingDeadline == deadline && env.trackingChanges.count == changes)
         env.now = deadline
         env.timeout?()
-        precondition(provider.journeyTrackingDeadline == nil && !env.manager.allowsBackgroundLocationUpdates)
+        XCTAssertTrue(provider.journeyTrackingDeadline == nil && !env.manager.allowsBackgroundLocationUpdates)
     }
 
     private static func checkExpirationCheckBudget() {
@@ -123,10 +199,10 @@ struct LocationProviderCheck {
             env.manager.send([env.fix()])
             env.now += 1
         }
-        precondition(delivered == 30 && env.activityExpirations == 1,
+        XCTAssertTrue(delivered == 30 && env.activityExpirations == 1,
                      "Throttle activity housekeeping, never arrival observations")
         env.manager.send([env.fix()])
-        precondition(env.activityExpirations == 2 && delivered == 31)
+        XCTAssertTrue(env.activityExpirations == 2 && delivered == 31)
     }
 
     private static func checkSessionExpiry() {
@@ -140,9 +216,12 @@ struct LocationProviderCheck {
         var route = SharedRouteCoordinator.Route(originId: "A", destinationId: "B", savedOriginId: "A",
             savedDestinationId: "B", revision: 1, updatedAt: env.now, reason: "App route", manual: false)
         route.journey = env.session
-        route.journey?.termination = .expired
+        if var session = route.journey {
+            JourneyCoordinator.transition(&session, event: .expire)
+            route.journey = session
+        }
         provider.reconcileSharedRoute(route, previousRevision: 1)
-        precondition(provider.journeyTrackingDeadline == nil && !env.manager.running,
+        XCTAssertTrue(provider.journeyTrackingDeadline == nil && !env.manager.running,
                      "Session expiry must stop GPS even without a route revision change")
     }
 
@@ -154,15 +233,15 @@ struct LocationProviderCheck {
         provider.isInBackground = true
         let reloads = env.widgetReloads
         provider.endJourneyTracking(reloadWidgets: false)
-        precondition(env.widgetReloads == reloads, "Arrival owns the consolidated reload")
-        precondition(env.trackingChanges.last! == nil)
-        precondition(env.timeoutCancelled && provider.journeyTrackingDeadline == nil)
-        precondition(!env.manager.running && !env.manager.allowsBackgroundLocationUpdates)
+        XCTAssertTrue(env.widgetReloads == reloads, "Arrival owns the consolidated reload")
+        XCTAssertTrue(env.trackingChanges.last! == nil)
+        XCTAssertTrue(env.timeoutCancelled && provider.journeyTrackingDeadline == nil)
+        XCTAssertTrue(!env.manager.running && !env.manager.allowsBackgroundLocationUpdates)
         provider.isInBackground = false
         provider.beginJourneyTracking()
         let restartedReloads = env.widgetReloads
         provider.endJourneyTracking()
-        precondition(env.widgetReloads == restartedReloads + 1,
+        XCTAssertTrue(env.widgetReloads == restartedReloads + 1,
                      "Standalone tracking cleanup must still refresh the widget")
     }
 
@@ -175,19 +254,19 @@ struct LocationProviderCheck {
         env.manager.send([env.fix(latitude: 40.02)])
         provider.beginJourneyTracking(stations: [station])
         provider.isInBackground = true
-        precondition(env.manager.distanceFilter == 100)
-        precondition(env.manager.desiredAccuracy == kCLLocationAccuracyNearestTenMeters)
-        precondition(!env.manager.pausesLocationUpdatesAutomatically)
+        XCTAssertTrue(env.manager.distanceFilter == 100)
+        XCTAssertTrue(env.manager.desiredAccuracy == kCLLocationAccuracyNearestTenMeters)
+        XCTAssertTrue(!env.manager.pausesLocationUpdatesAutomatically)
         env.manager.send([env.fix(latitude: 39.985)])
-        precondition(env.manager.distanceFilter == kCLDistanceFilterNone)
-        precondition(env.manager.desiredAccuracy == kCLLocationAccuracyBest)
+        XCTAssertTrue(env.manager.distanceFilter == kCLDistanceFilterNone)
+        XCTAssertTrue(env.manager.desiredAccuracy == kCLLocationAccuracyBest)
         env.manager.send([env.fix(latitude: 40.02)])
-        precondition(env.manager.distanceFilter == 100)
+        XCTAssertTrue(env.manager.distanceFilter == 100)
         provider.isInBackground = false
-        precondition(env.manager.distanceFilter == kCLDistanceFilterNone)
+        XCTAssertTrue(env.manager.distanceFilter == kCLDistanceFilterNone)
         provider.isInBackground = true
         provider.endJourneyTracking()
-        precondition(!env.manager.running && !env.manager.allowsBackgroundLocationUpdates)
+        XCTAssertTrue(!env.manager.running && !env.manager.allowsBackgroundLocationUpdates)
     }
 
     private static func checkBatchDelivery() {
@@ -200,20 +279,20 @@ struct LocationProviderCheck {
             var timestamps: [Date] = []
             provider.onLocationUpdate = { location in
                 timestamps.append(location.timestamp)
-                precondition(provider.currentLocation?.timestamp == latest.timestamp,
+                XCTAssertTrue(provider.currentLocation?.timestamp == latest.timestamp,
                     "UI location must stay on the newest fix while a batch is processed")
             }
             env.manager.send([latest, first, first, latest])
-            precondition(timestamps == [first.timestamp, latest.timestamp],
+            XCTAssertTrue(timestamps == [first.timestamp, latest.timestamp],
                 "Foreground and background must receive every distinct timestamp in chronological order")
-            precondition(env.activityExpirations == 1 && provider.lastUpdatedAt == env.now)
+            XCTAssertTrue(env.activityExpirations == 1 && provider.lastUpdatedAt == env.now)
             env.manager.send([])
-            precondition(timestamps.count == 2 && provider.currentLocation?.timestamp == latest.timestamp,
+            XCTAssertTrue(timestamps.count == 2 && provider.currentLocation?.timestamp == latest.timestamp,
                 "An empty callback must not erase the current location")
-            precondition(env.activityExpirations == 1)
+            XCTAssertTrue(env.activityExpirations == 1)
             env.manager.authorize(.denied)
             env.manager.send([latest])
-            precondition(timestamps.count == 2 && provider.currentLocation == nil,
+            XCTAssertTrue(timestamps.count == 2 && provider.currentLocation == nil,
                 "Revoked permission must prevent batch delivery")
             provider.onLocationUpdate = nil
         }
@@ -235,32 +314,32 @@ struct LocationProviderCheck {
             let deadline = provider.journeyTrackingDeadline!
             provider.isInBackground = true
             provider.stopUpdatingLocation()
-            precondition(env.manager.running && env.timeout != nil && !env.timeoutCancelled)
+            XCTAssertTrue(env.manager.running && env.timeout != nil && !env.timeoutCancelled)
             let stops = env.manager.stops
             let trackingChanges = env.trackingChanges.count
             let reloads = env.widgetReloads
             let sharedRoute = route(reason, at: env.now)
             for previousRevision in [nil, 8, 9] as [Int?] {
                 provider.reconcileSharedRoute(sharedRoute, previousRevision: previousRevision)
-                precondition(env.manager.running && env.manager.stops == stops,
+                XCTAssertTrue(env.manager.running && env.manager.stops == stops,
                     "\(reason) cannot stop tracking without a strictly newer known revision")
-                precondition(provider.journeyTrackingDeadline == deadline && env.timeout != nil && !env.timeoutCancelled)
-                precondition(env.manager.allowsBackgroundLocationUpdates && !env.manager.pausesLocationUpdatesAutomatically)
-                precondition(env.trackingChanges.count == trackingChanges && env.widgetReloads == reloads)
+                XCTAssertTrue(provider.journeyTrackingDeadline == deadline && env.timeout != nil && !env.timeoutCancelled)
+                XCTAssertTrue(env.manager.allowsBackgroundLocationUpdates && !env.manager.pausesLocationUpdatesAutomatically)
+                XCTAssertTrue(env.trackingChanges.count == trackingChanges && env.widgetReloads == reloads)
             }
             provider.reconcileSharedRoute(sharedRoute, previousRevision: 7)
-            precondition(!env.manager.running && env.manager.stops == stops + 1,
+            XCTAssertTrue(!env.manager.running && env.manager.stops == stops + 1,
                 "A newer \(reason) route must stop the injected background location manager")
-            precondition(provider.journeyTrackingDeadline == nil && env.timeout == nil && env.timeoutCancelled,
+            XCTAssertTrue(provider.journeyTrackingDeadline == nil && env.timeout == nil && env.timeoutCancelled,
                 "Shared-route completion must cancel the journey timer and clear its deadline")
-            precondition(!env.manager.allowsBackgroundLocationUpdates && env.manager.pausesLocationUpdatesAutomatically)
-            precondition(env.manager.distanceFilter == 25)
-            precondition(env.trackingChanges.count == trackingChanges + 1 && env.trackingChanges.last! == nil)
-            precondition(env.widgetReloads == reloads + 1)
+            XCTAssertTrue(!env.manager.allowsBackgroundLocationUpdates && env.manager.pausesLocationUpdatesAutomatically)
+            XCTAssertTrue(env.manager.distanceFilter == 25)
+            XCTAssertTrue(env.trackingChanges.count == trackingChanges + 1 && env.trackingChanges.last! == nil)
+            XCTAssertTrue(env.widgetReloads == reloads + 1)
             for previousRevision in [nil, 7, 8, 9] as [Int?] {
                 provider.reconcileSharedRoute(sharedRoute, previousRevision: previousRevision)
-                precondition(env.manager.stops == stops + 1 && provider.journeyTrackingDeadline == nil)
-                precondition(env.trackingChanges.count == trackingChanges + 1 && env.widgetReloads == reloads + 1,
+                XCTAssertTrue(env.manager.stops == stops + 1 && provider.journeyTrackingDeadline == nil)
+                XCTAssertTrue(env.trackingChanges.count == trackingChanges + 1 && env.widgetReloads == reloads + 1,
                     "Reconciling without an active journey must be idempotent")
             }
 
@@ -268,9 +347,9 @@ struct LocationProviderCheck {
             let idleProvider = idle.provider()
             idleProvider.isInBackground = true
             idleProvider.reconcileSharedRoute(route(reason, at: idle.now), previousRevision: 7)
-            precondition(idle.manager.starts == 0 && idle.manager.stops == 0)
-            precondition(idleProvider.journeyTrackingDeadline == nil && idle.timeout == nil && !idle.timeoutCancelled)
-            precondition(idle.trackingChanges.isEmpty && idle.widgetReloads == 0)
+            XCTAssertTrue(idle.manager.starts == 0 && idle.manager.stops == 0)
+            XCTAssertTrue(idleProvider.journeyTrackingDeadline == nil && idle.timeout == nil && !idle.timeoutCancelled)
+            XCTAssertTrue(idle.trackingChanges.isEmpty && idle.widgetReloads == 0)
         }
         for reason in ["Manual selection", "App route", "Find nearest station", "Station departures selection", "Station route restored"] {
             let env = LocationTestEnvironment()
@@ -283,11 +362,11 @@ struct LocationProviderCheck {
             let trackingChanges = env.trackingChanges.count
             let reloads = env.widgetReloads
             provider.reconcileSharedRoute(route(reason, at: env.now), previousRevision: 7)
-            precondition(env.manager.running && env.manager.stops == stops,
+            XCTAssertTrue(env.manager.running && env.manager.stops == stops,
                 "A newer ordinary \(reason) route must not terminate the journey")
-            precondition(provider.journeyTrackingDeadline == deadline && env.timeout != nil && !env.timeoutCancelled)
-            precondition(env.manager.allowsBackgroundLocationUpdates && !env.manager.pausesLocationUpdatesAutomatically)
-            precondition(env.trackingChanges.count == trackingChanges && env.widgetReloads == reloads)
+            XCTAssertTrue(provider.journeyTrackingDeadline == deadline && env.timeout != nil && !env.timeoutCancelled)
+            XCTAssertTrue(env.manager.allowsBackgroundLocationUpdates && !env.manager.pausesLocationUpdatesAutomatically)
+            XCTAssertTrue(env.trackingChanges.count == trackingChanges && env.widgetReloads == reloads)
             provider.endJourneyTracking()
         }
     }

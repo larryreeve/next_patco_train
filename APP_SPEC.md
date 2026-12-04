@@ -57,11 +57,14 @@ Release status:
 - Apple approved `1.2.0 (3)` on October 2, 2026, as reported by the app owner. Approval does not by itself confirm that the version is publicly available.
 - The `version-1.2` release baseline was merged into `main` through GitHub PR #2. Preserve that branch at version `1.2.0`, build `3`.
 - Apple approved and publicly released version `1.3`, as confirmed by the app owner. The release configuration is `1.3.0 (4)` on `version-1.3`.
+- Version 1.3 was merged into `main` through PR #3 and tagged `v1.3.0`. Preserve that tag and the released assets.
+- Apple approved and publicly released version 1.4, as confirmed by the app owner on December 3, 2026. The release configuration is `1.4.0 (112)` on `version-1.4`; build 112 was uploaded on December 2, 2026.
+- The GitHub release is `v1.4.0`. Preserve `v1.3.0` and its assets as historical records. The release source includes the build 112 implementation plus a test-only compiler compatibility fix; that fix does not change the shipped app binary.
 
 Current marketing version:
 
-- `1.3.0`, released on the App Store as version `1.3`.
-- Show the marketing version in the Information sheet as `Version 1.3.0`; do not expose the internal build number in that label.
+- `1.4.0` on the development branch; the current App Store release remains `1.3`.
+- Show the marketing version in the Information sheet as `Version 1.4.0`; do not expose the internal build number in that label.
 
 Main screen title:
 
@@ -360,9 +363,9 @@ Special schedules:
 
 - Detect active PATCO special schedules from PATCO website/PDF source.
 - Recognize schedule links whose date is followed by an event description, and preserve skipped-station markers in PDF timetable rows so early or limited-stop trips are not dropped or assigned to the wrong stations.
-- Assign PDF trips using explicit direction headings and page geometry, including side-by-side direction tables and page continuations. Reject ambiguous or incomplete tables; parser version 3 invalidates older parsed caches for reprocessing.
+- Assign PDF trips using explicit direction headings and page geometry, including side-by-side direction tables, merged extracted heading lines, and page continuations. Validate station alignment, direction, and time ordering; reject ambiguous or incomplete tables rather than silently applying them. Parser version 5 invalidates older parsed caches for reprocessing. No parser guarantees compatibility with every future PATCO template.
 - Load cached special schedules immediately so departure rendering does not wait for PATCO's website or PDF processing.
-- Coordinate the app, widget, and Siri through shared App Group last-check timestamps per service date and check PATCO at most once per hour for each selected date.
+- Coordinate the app, widget, and Siri through an atomic App Group snapshot with per-service-date checks, retries, and retained schedules. Automatic checks use a 15-minute interval for today's app view and a one-hour interval for widgets and other dates. A failure for tomorrow must not discard a valid schedule for today.
 - Permit a new check immediately when the PATCO calendar day changes, regardless of the hourly limit.
 - Fetch the schedule webpage once per check and use it to resolve special schedules for today and tomorrow.
 - Download a special schedule PDF only when one applies to the requested service dates.
@@ -378,9 +381,11 @@ Special schedules:
 Offline/cache behavior:
 
 - Cache parsed special schedule data.
-- If special schedule refresh fails but cached active schedule exists, show:
-  - `Using cached schedule.`
-- Do not show this warning after a successful refresh.
+- Retain a usable special schedule when a later check fails. In widgets, keep the `Special schedule` header without adding an age-only warning for that retained schedule.
+- If a PDF is known to have failed and no usable schedule remains for the displayed service day, widgets show `Special schedule not applied` with `Check PATCO's PDF for train times`; the link opens the recorded source PDF directly.
+- Evaluate widget warnings against the displayed departure's service date. Yesterday's missing or stale verification must not warn about today's service. Overnight departures can still refer to yesterday's service date.
+- Without a usable special schedule or a recorded PDF failure, missing verification or verification at least three hours old can still show `A special schedule may apply` with the official schedules-page link. Do not describe this fallback as a confirmed parser failure.
+- Diagnostics record download/parsing stage, source PDF, available page/direction/row/station context, parser reader/fingerprint, and whether older data was retained. Provide a force-download-and-reparse action that bypasses cached results.
 
 Manual refresh:
 
@@ -562,6 +567,7 @@ Location permission:
 - When permission is unavailable, show `Reachability unavailable - enable Location Services` with an appropriate `Enable Location`, `Open Settings`, or `Refresh Location` action.
 - Include the same contextual location action in the Information sheet's Reachability section when permission is not available.
 - Desired accuracy should be close enough for transit use, around nearest-ten-meters where practical.
+- On cold launch and each return to the foreground, start authorized location updates and explicitly request a location immediately, independently of schedule downloads. Manual refresh must also request location before awaiting schedule networking. Preserve the first-use permission explanation and do not request location when access is denied or restricted.
 
 When location is unavailable:
 
@@ -712,18 +718,94 @@ Current filename convention:
 - Investigate timely automatic widget location delivery separately from cache duration. Prebuilt entries do not run location requests, and requested provider reloads are not guaranteed timers. Do not describe a longer cache window as a fix for delayed execution.
 - Automatic underground arrival remains best-effort; use manual Home Screen route reversal when location uncertainty prevents confirmation. Any future automatic inference must be validated against premature reversal and neighboring-station ambiguity.
 
-### Release Verification Checklist
+### 1.4 Released Scope
 
-Version 1.3 has completed Apple approval and public release, per the app owner. The following checklist is retained for subsequent releases; it is not a pending submission task for 1.3. Use the new release's version and an unused build number.
+- Start from released version 1.3, preserving App Group identifiers, bundle identifiers, widget kinds, saved routes, and migration behavior.
+- Prioritize the special-schedule PDF compatibility fix affecting 1.3 and earlier, with per-day failure isolation, cache recovery, and actionable diagnostics.
+- Keep 1.3 metadata and screenshots unchanged as historical assets. Release metadata and screenshots are under `AppStoreData/Version-1.4.0`.
+- Include refreshed station information, feedback, last-train planning/reminders, trip presentation, and widget refresh reliability. Required-upgrade policy is channel-specific and currently disabled for both App Store and TestFlight; publishing source does not enable enforcement.
+- Bluetooth station detection and survey code are retained for a later release, but are unavailable in 1.4. Do not define `PATCO_BLUETOOTH_ENABLED`: exclude CoreBluetooth API usage at compile time, hide Bluetooth UI, and never request Bluetooth permission, including when tracking starts. Future survey work retains the 50,000-event capture limit.
+- Public release is confirmed by the app owner on December 3, 2026. Apple approval does not establish completion of every local QA checklist item.
 
-1. Confirm every app and widget target uses `MARKETING_VERSION = 1.3.0`.
-2. Set `CURRENT_PROJECT_VERSION` to the next unused App Store Connect build number. The initial development value is `4`; increase it before archiving if build `1.3.0 (4)` has already been uploaded.
+### 1.4 Widget Interaction and Verification
+
+- Each action provides progress feedback only on its own control and restores the control when work completes. Do not couple all three buttons' feedback to a global animation.
+- Bound manual-refresh work and preserve useful cached departures and travel guidance on timeout. Publish guidance before optional PDF verification; defer that check to provider refresh rather than extending an interactive action.
+- Reverse committed route and cached schedule data without waiting for fresh GPS or network work. Use short interactive timelines and a 30-minute interactive cache lifetime; this is not permission to treat location or Maps estimates as fresh for 30 minutes.
+- Keep reachability freshness independent of special-schedule verification. Location unavailable must not masquerade as an invitation to refresh already-available guidance.
+- Build 111 passed 246 core tests and 52 UI tests each on iOS 27.0 and iOS 18.5. Its older-simulator suite required a clean test rebuild; retain the failed attempt and subsequent passing evidence in `Tests/release/BUILD_111_RESULTS.md`.
+- Build 112's warning changes passed 247 core tests, with one optional live-network test skipped, plus app/widget Release build and signed archive checks. The full UI matrix was not rerun for 112. Both archived binaries were checked for absent Bluetooth API references.
+- Post-upload test-only commit `27ff224` simplifies Swift type inference for the CI compiler. All five affected tests passed locally. GitHub run `47140640180` initially could not acquire a hosted runner; its retry passed regression checks and the app/widget build, but the overall retry ended cancelled. Do not describe this as a fully green CI run.
+- December 2 and 3 PDFs were downloaded, parsed, and verified as applied during build 111 checks. These observations are dated test evidence, not a guarantee about later website changes.
+- Physical 1.3-to-1.4 upgrade preservation, real-device WidgetKit delivery, iOS 17 runtime coverage, and final distribution-build QA remain separate release checks.
+
+### 1.4 Trip Tracking Experience
+
+- During active tracking, automatically frame the train and nearby stops rather than the entire route. Include the adjacent passed and upcoming stations, display their names, and enlarge station markers. Manual pan/zoom pauses camera following; the `Follow train` icon restores it. Untracked trips retain the route overview.
+- Keep pre-trip guidance compact: one leave-by/travel-duration line, with the detailed timing breakdown in a collapsed `Travel details` disclosure. During travel, show next-stop and estimate context within the time summary instead of adding another status section.
+- Use a `Track trip progress` toggle and a separate `Show on Lock Screen` toggle. Keep their position stable through tracking changes and large-text layouts.
+- Present `Estimated arrival` and `Scheduled arrival` as aligned, readable rows rather than a giant estimate and small comparison text. Keep the selected-train context explicit; when tracking a different train, do not label a mismatch with that selected timetable as evidence of actual early/late operation.
+- Label speed as estimated and withhold speed, including stopped status, before evidence indicates departure from the origin. Prevent user-location and train annotations from obscuring each other.
+- Provide explicit `Track this trip` and `Stop tracking` actions independent of the `Show on Lock Screen` toggle. Tracking does not require Live Activities to be enabled. Hiding the Lock Screen display retains trip progress; stopping tracking cancels the session and removes its Live Activity without reversing the route.
+- Permit starting after scheduled departure until the existing journey-expiration deadline. Do not infer boarding or actual departure from the timetable. Completed trips cannot be restarted; cancelled trips can restart only through an explicit user action, not a background callback.
+- Place a journey-status summary immediately after the scheduled/estimated times, before tracking controls and the map. Distinguish scheduled, tracking, stopped, and completed states. Keep location quality separate from tracking state, showing the last detected or estimated station and observation age.
+- Show the next stop only with current progress evidence; use `Next expected stop` when the latest passed stop was inferred. Expired progress falls back to the last known station rather than asserting the next stop. During tracking, show the remaining-stop count and keep passed stations expanded with the existing solid/dotted distinction.
+- Keep `I've arrived` secondary during travel. Require confirmation unless a fresh accurate reading places the rider within the destination boundary. Show a persistent completion state and `Return to departures` action instead of closing the sheet immediately.
+- Disable tracking controls while an action is running, with visible progress wording. Confirm stopping, preserve cancellation against stale callbacks, and avoid automatically rearming the same cancelled trip before its expiry. These changes supersede the 1.3 Lock Screen-start behavior above.
+
+### 1.4 Reliability Foundations
+
+- `JourneyCoordinator` owns lifecycle transition rules used inside the shared route transaction. App, widget and background arrival paths must not implement separate lifecycle rules. `TripTrackingController` owns app-side tracking commands; views retain presentation and confirmation prompts.
+- Persist one journey state: `tracking`, `arrived`, `cancelled`, or `expired`. Terminal states cannot be changed by late callbacks. Explicit restart creates a new session only for a cancelled trip; it must not resurrect an arrived or expired trip.
+- Decode legacy `completed` / `termination` fields and continue encoding those read-only projections for older readers during an upgrade. The route remains the shared source of truth; temporary station routes retain the active journey and progress.
+- `AppRefreshCoordinator` runs special schedules, base schedule updates, service alerts and travel estimates in independent, coalesced lanes. Request authorized location before launching network work, including when a previous lane is still running. Keep usable cached estimates until their replacement arrives or they expire.
+- Shared route persistence distinguishes absent data from read, decode, lock, backup and write failures. A failed mutation must not report success. Preserve the previous valid snapshot in an atomic backup; recover it when possible and retain damaged primary bytes separately. Record recovery and failures in diagnostics. If neither copy is valid, do not overwrite damaged data with defaults.
+- Recovery may restore the previous committed revision, so diagnostics explicitly warn that the most recent action may need repeating. Backup recovery is exceptional, not an alternate route authority.
+- GitHub Actions runs all `Tests/*Check.swift` checks and an unsigned app/widget simulator build for pull requests and pushes to `main` / `version-1.4`. Publishing the workflow requires pushing it; requiring its successful status for merging requires a repository branch rule.
+
+### 1.4 Maintainability
+
+- Shared schedule types, location policies, station/arrival evidence, journey progress,
+  route coordination, caches and diagnostics are separated by responsibility under `Core`.
+- Widget registration, timeline generation, location requests, Maps estimates, actions
+  and presentation are separated into focused files without changing widget behavior.
+- App travel estimates and coalesced widget reloads are owned by dedicated controllers;
+  station browsing and fare presentation no longer live in the trip-tracking screen.
+- Controllers accept injectable clocks and service closures. Travel cache storage can
+  be isolated by preferences suite and directory; tests do not need live Maps requests.
+- Named location thresholds preserve separate guidance, station, stopped-arrival and
+  underground-estimate confidence rules. Existing threshold values remain unchanged.
+- Behavioral controller tests cover stale responses, estimate expiry, competing cache
+  writes, foreground gating and snapshot-before-reload ordering.
+
+### 1.4.0 Release Verification Checklist
+
+Operational reference: `OPERATIONS.md` defines state ownership and the schedule-based
+ETA contract. `RELEASE_CHECKLIST.md` provides a per-candidate evidence/sign-off checklist;
+its unchecked device items are not satisfied by simulator tests or deployment alone.
+Arrival and route decisions include typed diagnostic context with journey key, route
+revision, original observation time, evidence confidence, decision and nonconfirmation
+reason where applicable. Existing readable messages and legacy logs remain supported;
+shared activity exports use JSON lines. Informational events omit unknown context rather
+than inferring it from later state. Prepared widget timelines do not confirm screen delivery.
+
+Priority 2 verification adds behavioral startup/foreground integration coverage,
+process-interruption recovery checks, a log-derived October 22 morning ride replay,
+and an Xcode UI test target for journey controls, ETA presentation, map following,
+large text and persisted trips across relaunch. Tracking-related source assertions
+are replaced by outcome checks; unrelated legacy source checks remain supplemental.
+UI fixtures are Debug-simulator-only and use isolated storage. CI runs the UI suite
+and retains its result bundle. The ride replay reconstructs missing coordinates
+and is not ground-truth location validation; physical-device checks below still apply.
+
+1. Confirm every app and widget target uses `MARKETING_VERSION = 1.4.0`.
+2. Set `CURRENT_PROJECT_VERSION` to an unused App Store Connect build number. Released 1.4 build: `112`; verify availability and increment for the next upload.
 3. Perform release QA on a physical device or TestFlight build. Cover special schedules, future-date planning, location permission states, current-station departures, walking and driving catch guidance, destination-arrival route reversal, Home Screen and Lock Screen widgets, and Lock Screen Live Activities.
    - Include repeated destination changes back to the original destination, return-trip tracking, permission revocation while the app is closed, uncertain underground fixes with neighboring-station ambiguity, foreground and locked-screen route reversal without notifications, delayed widget reloads across midnight, poor connectivity, and Live Activity expiration. These background/device scenarios remain release QA requirements; simulator compilation and command-line checks do not establish their behavior. Use the arrival and widget logs for physical-device validation.
-4. Create the iOS `1.3.0` version in App Store Connect and update the subtitle, promotional text, description, keywords, What’s New text, screenshots, support URL, privacy policy, age rating, availability, and App Review contact information.
+4. Create the iOS `1.4.0` version in App Store Connect and update the subtitle, promotional text, description, keywords, What’s New text, screenshots, support URL, privacy policy, age rating, availability, and App Review contact information.
 5. Ensure App Privacy answers accurately reflect the final app and all integrated SDKs. Location is optional and used for nearby-station detection and local reachability estimates; do not claim that location data is collected unless the final implementation or an SDK sends it off-device.
 6. Archive using the `Release` configuration, validate the archive, and upload it to App Store Connect. Wait for build processing, then run the final TestFlight check before choosing the processed build for review.
-7. Submit the version with manual release enabled. After approval, review the live product page and release `1.3.0` deliberately.
+7. Submit the version with manual release enabled. After approval, review the live product page and release `1.4.0` deliberately.
 
 ## Data Model Expectations
 
@@ -762,21 +844,22 @@ Schedule adjustment:
 
 ## Build/Development
 
-- Run `zsh Tests/run-checks.sh` for the full standalone regression suite, including saved routes, current-station and destination evidence, underground trip replays, progress/map floors, per-stop arrival estimates, widget freshness, lifecycle recovery, and schedule edge cases. These checks supplement, rather than replace, physical-device and App Store validation.
+- Run `zsh Tests/run-checks.sh` for the full XCTest regression suite, including saved routes, current-station and destination evidence, underground trip replays, progress/map floors, per-stop arrival estimates, widget freshness, lifecycle recovery, and schedule edge cases. Use `--filter` to run individual checks. These checks supplement, rather than replace, physical-device and App Store validation.
 
-- Run `Tests/DestinationArrivalCheck.swift` with the shared models and special-schedule provider to cover arrival gating, preserved widget return endpoints, return-trip tracking policy, location freshness/accuracy boundaries, and scheduled Live Activity expiration boundaries.
-- Run `Tests/MidnightScheduleCheck.swift` to cover service-day rollover, special-schedule comparison, and daylight-saving time conversion. These command-line checks supplement, not replace, physical-device QA.
-- Run `Tests/FeedValidationCheck.swift` for invalid station identifiers and safe cache/store rejection, `Tests/SpecialScheduleParsingCheck.swift` for direction headings and incomplete PDF tables, and `Tests/WidgetTimelineCheck.swift` for sorted, deduplicated 24-hour timelines and empty-service fallback. Arrival checks additionally cover repeated uncertain fixes, stale/reused readings, station ambiguity, evidence resets, and destination changes.
+- Run `zsh Tests/run-checks.sh --filter DestinationArrivalCheck` to cover arrival gating, preserved widget return endpoints, return-trip tracking policy, location freshness/accuracy boundaries, and scheduled Live Activity expiration boundaries.
+- Filter for `MidnightScheduleCheck` to cover service-day rollover, special-schedule comparison, and daylight-saving time conversion. These checks supplement, not replace, physical-device QA.
+- Filter for `FeedValidationCheck` for invalid station identifiers and safe cache/store rejection, `SpecialScheduleParsingCheck` for direction headings and incomplete PDF tables, and `WidgetTimelineCheck` for sorted, deduplicated 24-hour timelines and empty-service fallback. Arrival checks additionally cover repeated uncertain fixes, stale/reused readings, station ambiguity, evidence resets, and destination changes.
 
 - App and widget targets must use the same marketing version.
 - Both Info.plists should resolve `CFBundleShortVersionString` from `$(MARKETING_VERSION)` and `CFBundleVersion` from `$(CURRENT_PROJECT_VERSION)`.
 
 ### Source Organization
 
-- `ContentView.swift` owns app state, navigation, and top-level screen composition. Keep feature-specific presentation and reusable models out of this file.
+- `ContentView.swift` owns the home-screen model lifetime and lifecycle wiring. `HomeScreenModel` composes directly observable services and navigation; `JourneyLocationWorkflow` owns active-trip reconciliation even during future-date browsing. `HomeRouteController` owns route/station transitions, `HomeScheduleController` owns schedule browsing, and `HomeReachabilityPresentation` computes guidance from explicit inputs. `HomeScreenContent` and `HomeDeparturesSection` own rendering.
+- Home route controls, departure toolbar, station panel, alerts, special-schedule banner and date picker are separate `Home*` views with explicit inputs and actions. Route persistence, location acquisition and journey transitions stay outside these presentation components.
 - `DepartureListView.swift` owns departure-row rendering and special-schedule visual treatment.
 - `Reachability.swift` owns travel-mode selection models, travel-time estimates, and catch-status formatting and deadlines.
-- `DepartureDetailView.swift` owns the Departure Details sheet, trip stops, fares, station information browser, and Lock Screen Live Activity controls.
+- `DepartureDetailView.swift` owns the Departure Details sheet lifecycle, tracking actions and confirmation prompts. `TripDetailPresentation` derives trip identity, stop progress and ETA labels from a read-only snapshot; `TripJourneySummary`, `TripRouteMap`, `TripStopTimeline` and `TripFareSummary` render focused sections. The map owns camera-follow state, not journey state.
 - `InformationViews.swift` owns the Information screen, diagnostics, privacy policy, and open-source license views.
 - `AlertViews.swift` owns alert presentation helpers, and `PATCOColors.swift` owns the shared app color palette.
 - Add every new app source file to the `NextPATCOTrain` target in `NextPATCOTrain.xcodeproj`.

@@ -1,0 +1,76 @@
+App Subtitle:
+------------
+PATCO departures, at a glance
+
+
+Promotional Text:
+----------------
+Save your everyday routes, see scheduled PATCO train departures, and know when to leave. Keep the next train departures handy with Home Screen and Lock Screen widgets.
+
+
+Description:
+-----------
+Find the scheduled PATCO train that fits your trip.
+
+Next PATCO Train shows upcoming scheduled departures and helps you decide which train you can catch. See scheduled arrival times, complete stop details, and leave-by guidance for walking or driving to the station.
+
+Save routes with names like Work or Home, switch between them with a tap, and edit or reorder them whenever your routine changes. A reverse-route control makes planning the return trip simpler.
+
+Clearer leave-by times and estimated station arrival times make departure planning easier to scan. When a reliable travel estimate is available, earlier trains you likely cannot catch are grouped out of the way, with an option to show them.
+
+Use your location to find a nearby PATCO station. When you are at a station, view departures there without losing your saved route. Choose a future date to plan ahead, including special schedules with adjusted or added departures.
+
+Keep your commute close at hand with Home Screen widgets and a Lock Screen widget showing your next three scheduled departures. Reverse your route, switch between driving and walking estimates, or refresh departures from the Home Screen widget. Follow a selected scheduled trip with a Lock Screen Live Activity.
+
+Follow a selected trip in the app, with optional Lock Screen updates. Trip progress uses available location information and estimates when location is limited, including underground. Explore station locations, walking and driving directions, and official PATCO station information.
+
+Features:
+- Upcoming scheduled PATCO departures
+- Named saved routes with quick switching, editing, and reordering
+- Reverse-route controls in the app and Home Screen widget
+- Scheduled arrival times and complete stop details
+- Walking and driving estimates with clearer leave-by guidance
+- Expandable earlier departures when reliable travel estimates are available
+- Nearby-station detection and at-station departures
+- Future-date schedule planning
+- Special-schedule notices, changes, and PDF access
+- Home Screen and Lock Screen departure widgets
+- Lock Screen Live Activities
+- Links to official PATCO service information
+- Siri Shortcuts support
+- Automatic schedule updates
+
+Next PATCO Train is an unofficial schedule app and is not affiliated with or endorsed by PATCO or the Delaware River Port Authority.
+
+Train times are based on published schedules and do not reflect real-time train operations. Schedules may change without notice. Check PATCO’s official website for service changes before traveling.
+
+
+What's New in This Version:
+--------------------------
+• Fixed an issue that prevented some PATCO special-schedule PDFs from being applied. If a special schedule cannot be applied, the app now shows a notice with access to the official PDF.
+• Improved trip tracking and estimated station progress when location is limited, including underground.
+• More reliable schedule refreshes, widgets, and travel-time estimates.
+• Updated bundled PATCO schedules.
+• Easier access to station maps, directions, and official station information.
+• Separate controls for in-app trip tracking and Lock Screen updates.
+• Added an in-app feedback form.
+• Refreshed the Information screen.
+• Fixed station-picker scrolling and station-information display issues when offline.
+
+Keywords:
+--------
+patco,train,transit,commute,rail,departure,arrival,Philadelphia,Camden,Lindenwold,South Jersey,NJ
+
+
+
+App Review Information - Notes:
+------------------------------
+Next PATCO Train is an unofficial PATCO schedule app. It displays scheduled departures and arrivals, future-date schedules, special schedule notices and PDFs, official station information, Home Screen and Lock Screen widgets, and optional Lock Screen Live Activities. It is not affiliated with or endorsed by PATCO or the Delaware River Port Authority.
+
+Version 1.4 fixes parsing and application of PATCO special-schedule PDFs that could fail in earlier versions. It also improves trip tracking, estimated station progress, schedule refreshes, station information, and route selection. Users can track a selected trip in the app independently of enabling Lock Screen updates. This release also adds an in-app feedback form and a refreshed Information screen. Bluetooth features are excluded from this release, and the app does not request Bluetooth permission.
+
+Users can save named routes, switch between them, and edit or reorder them. Saved routes are stored locally. Saving or editing a route does not automatically select it for the current journey.
+
+Location permission is optional. It supports nearby-station detection, at-station departures, walking or driving estimates, and trip progress. Scheduled departures remain available without location permission.
+
+All train times are based on published schedules, not real-time train operations. Trip progress reflects the device’s available location information and estimates; it does not track the train directly. Underground station identification may be unavailable or estimated. Catchability, leave-by times, and travel estimates are not guarantees.
