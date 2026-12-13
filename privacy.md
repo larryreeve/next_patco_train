@@ -30,4 +30,4 @@ Next PATCO Train is an unofficial app and is not affiliated with or endorsed by 
 
 ## Feedback
 
-For support, questions, or suggestions, use Send Feedback in the app or open an issue on this GitHub repository.
+For support, questions, or suggestions, use Send Feedback in the app.
