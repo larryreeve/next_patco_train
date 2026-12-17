@@ -42,6 +42,15 @@ Unchecked items are pending, not implicitly covered by an earlier build.
 
 ## Widgets and Live Activities
 
+- [ ] On a physical iPhone running 1.4.0, pin the Home Screen widget, select a
+  non-default route and walking mode, and capture its times and direction.
+  Install the 1.5.0 candidate in place. Do not launch the updated app or remove
+  the widget. Check the route, mode and next departures before interacting.
+- [ ] Observe the pinned widget advance past a scheduled departure offline.
+  Reconnect and tap refresh. Confirm the timetable and guidance recover without
+  opening the app or re-adding the widget. Record OS, build, screenshots and
+  elapsed time; flag blank, frozen or wrong-route displays before release.
+
 - [ ] Test Home Screen and Lock Screen widgets independently, including Lock Screen-only installation.
 - [ ] Exercise refresh, route reversal and travel-mode changes repeatedly; compare
   committed route revisions, reachability and displayed departures with the app.

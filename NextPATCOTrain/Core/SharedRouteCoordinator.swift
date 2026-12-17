@@ -263,7 +263,7 @@ enum SharedRouteCoordinator {
                              arrivalSuppressed: old.blockedArrivalDestinationId == destination.id)
             route?.arrivalGate = gate
             result = gate
-            if directory == nil {
+            if directory == nil, DiagnosticCollection.arrivals.enabled {
                 diagnostic = (gate.lastDecision,
                     .arrival(component: "app.arrival", route: old, location: location, gate: gate))
             }

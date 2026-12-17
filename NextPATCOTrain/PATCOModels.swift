@@ -104,7 +104,7 @@ struct CalendarDateException: Codable {
     let exceptionType: Int
 }
 
-struct Trip: Codable, Identifiable {
+struct Trip: Equatable, Codable, Identifiable {
     let id: String
     let serviceId: String
     let headsign: String
@@ -119,7 +119,7 @@ enum PDFClockOccurrence: String, Codable, Sendable {
     case last
 }
 
-struct StopTime: Codable {
+struct StopTime: Equatable, Codable {
     let stopId: String
     let arrival: String
     let departure: String
@@ -127,7 +127,7 @@ struct StopTime: Codable {
     var clockOccurrence: PDFClockOccurrence? = nil
 }
 
-struct Departure: Identifiable, Codable {
+struct Departure: Equatable, Identifiable, Codable {
     var id = UUID()
     let trip: Trip
     let origin: Station
@@ -193,7 +193,7 @@ struct Departure: Identifiable, Codable {
     }
 }
 
-struct ScheduleAdjustment: Codable {
+struct ScheduleAdjustment: Equatable, Codable {
     let originalDepartureDate: Date?
 }
 

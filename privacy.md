@@ -17,6 +17,10 @@ The app may use your device location, with your permission, to estimate whether 
 
 Location information is processed on your device and may be stored locally to support widgets and trip progress. It is not sent to the developer, sold, or used for advertising tracking.
 
+With Always location permission and widget reachability enabled, significant location changes can trigger widget updates as you approach your station. To prioritize refreshes during recurring trips, the app and widget use the last 28 days of locally recorded approach and arrival hours. This pattern does not store coordinates or station names. Turning off widget reachability clears the pattern.
+
+The app checks whether a Home Screen widget is installed before enabling supplemental movement monitoring. It stores the most recent app or widget interaction time and confirmed approach time locally to reduce background work during periods of inactivity. These settings do not turn off destination arrival monitoring.
+
 The app may use Apple Maps/MapKit services to calculate walking or driving estimates to a station. Those requests are handled by Apple according to Apple's privacy practices.
 
 

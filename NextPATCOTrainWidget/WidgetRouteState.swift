@@ -76,21 +76,86 @@ enum WidgetRefreshState {
         UserDefaults(suiteName: suiteName) ?? .standard
     }
 
+    private static let scheduleFeedbackKey = "widgetScheduleFeedback"
+
+    static func beginManualRefresh(_ id: UUID) {
+        defaults.set(id.uuidString, forKey: "widgetManualRefreshID")
+        defaults.removeObject(forKey: scheduleFeedbackKey)
+    }
+
+    static var latestRefreshID: String? { defaults.string(forKey: "widgetManualRefreshID") }
+
+    static func isLatestRefresh(_ id: UUID) -> Bool {
+        latestRefreshID == id.uuidString
+    }
+
+    static func recordManualFix(_ date: Date, id: UUID) {
+        guard isLatestRefresh(id) else { return }
+        defaults.set(["date": date, "id": id.uuidString], forKey: "widgetManualFix")
+    }
+
+    static var manualFix: Date? {
+        guard guidanceAllowed, let fix = defaults.dictionary(forKey: "widgetManualFix"),
+              let id = fix["id"] as? String, id == defaults.string(forKey: "widgetManualRefreshID"),
+              let date = fix["date"] as? Date,
+              (0..<failureVisibility).contains(Date().timeIntervalSince(date)) else { return nil }
+        return date
+    }
+
+    static func queueScheduleCheck(_ id: UUID) {
+        defaults.set(["id": id.uuidString, "date": Date()], forKey: "widgetPendingScheduleCheck")
+    }
+
+    static func pendingScheduleCheck() -> UUID? {
+        guard let request = defaults.dictionary(forKey: "widgetPendingScheduleCheck"),
+              let value = request["id"] as? String, let id = UUID(uuidString: value),
+              isLatestRefresh(id), defaults.dictionary(forKey: scheduleFeedbackKey)?["id"] as? String != value,
+              defaults.string(forKey: "widgetSubmittedScheduleCheck") != value,
+              let date = request["date"] as? Date,
+              (0...180).contains(Date().timeIntervalSince(date)) else { return nil }
+        return id
+    }
+
+    static func submittedScheduleCheck(_ id: UUID) {
+        if isLatestRefresh(id) { defaults.set(id.uuidString, forKey: "widgetSubmittedScheduleCheck") }
+    }
+
+    static func recordScheduleRefresh(succeeded: Bool, id: UUID) {
+        guard isLatestRefresh(id) else { return }
+        defaults.set(["date": Date(), "succeeded": succeeded, "id": id.uuidString], forKey: scheduleFeedbackKey)
+    }
+
+    static var scheduleFeedback: (succeeded: Bool, expiresAt: Date)? {
+        guard let result = defaults.dictionary(forKey: scheduleFeedbackKey),
+              let id = result["id"] as? String, id == latestRefreshID,
+              let date = result["date"] as? Date, let succeeded = result["succeeded"] as? Bool,
+              (0..<failureVisibility).contains(Date().timeIntervalSince(date)) else { return nil }
+        return (succeeded, date.addingTimeInterval(failureVisibility))
+    }
+
     static func actionCompleted() {
         defaults.set(Date(), forKey: actionCompletedAtKey)
+    }
+
+    static var actionCompletedAt: Date? {
+        defaults.object(forKey: actionCompletedAtKey) as? Date
     }
 
     // Interactive reloads must not block on another GPS or network request.
     // The shared snapshot still enforces route revision and location freshness.
     static var recentActionTrip: SharedTripState.Snapshot? {
         if WidgetActionProgress.current() != nil { return SharedTripState.current() }
-        guard let completedAt = defaults.object(forKey: actionCompletedAtKey) as? Date,
+        guard let completedAt = actionCompletedAt,
               (0...30).contains(Date().timeIntervalSince(completedAt)) else { return nil }
         return SharedTripState.current()
     }
 
     static var authorizedCachedLocation: CLLocation? {
-        guard guidanceAllowed else { return nil }
+        cachedLocation(allowed: guidanceAllowed)
+    }
+
+    static func cachedLocation(allowed: Bool) -> CLLocation? {
+        guard allowed else { return nil }
         return SharedCurrentLocationCache.location(maxAge: 15 * 60)
     }
 

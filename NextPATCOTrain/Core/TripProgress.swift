@@ -249,10 +249,14 @@ struct TripLocationProgress: Codable, Equatable, @unchecked Sendable {
             return estimate >= now ? estimate : nil
         }
 
-        func delayText(scheduled: Date) -> String {
+        func delayMinutes(scheduled: Date) -> Int {
             // Compare the displayed minutes, not a separately rounded seconds-level delay.
-            let minutes = Int(floor(date.timeIntervalSince1970 / 60)
+            Int(floor(date.timeIntervalSince1970 / 60)
                 - floor(scheduled.timeIntervalSince1970 / 60))
+        }
+
+        func delayText(scheduled: Date) -> String {
+            let minutes = delayMinutes(scheduled: scheduled)
             if minutes == 0 { return "On time" }
             return minutes > 0 ? "\(minutes) min late" : "\(-minutes) min early"
         }

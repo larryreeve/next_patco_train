@@ -7,6 +7,52 @@ import MapKit
 
 final class DrivingEstimateTests: XCTestCase {
     @MainActor
+    func testConcurrentAutomaticRequestsShareOneResult() async {
+        let f = Fixture()
+        defer { f.clean() }
+        var requests = 0
+        func controller() -> TravelEstimateController {
+            TravelEstimateController(now: { f.now }, cache: f.cache, calculate: { _ in
+                requests += 1
+                try await Task.sleep(nanoseconds: 100_000_000)
+                return .init(expectedTravelTime: 600, distance: 22_000)
+            })
+        }
+        let first = controller(), second = controller()
+        let task = Task { @MainActor in
+            await first.refreshDriveTimeEstimate(origin: f.origin, force: false, context: { f.context })
+        }
+        await second.refreshDriveTimeEstimate(origin: f.origin, force: false, context: { f.context })
+        await task.value
+        XCTAssertEqual(requests, 1)
+        XCTAssertEqual(first.driveTimeEstimate?.minutes, 10)
+        XCTAssertEqual(second.driveTimeEstimate?.minutes, 10)
+        XCTAssertEqual(first.driveTimeEstimate?.fetchedAt, second.driveTimeEstimate?.fetchedAt)
+    }
+
+    @MainActor
+    func testWalkingFailureRetainsOriginalFreshnessAndEventuallyExpires() async {
+        let f = Fixture()
+        defer { f.clean() }
+        f.meters = 0.2 * 111_195 - 500
+        var fail = false
+        let controller = TravelEstimateController(now: { f.now }, cache: f.cache, calculate: { _ in
+            if fail { throw URLError(.notConnectedToInternet) }
+            return .init(expectedTravelTime: 600, distance: 500)
+        })
+        await controller.refreshWalkingTimeEstimate(origin: f.origin, force: true, context: { f.context })
+        let initial = controller.walkingTimeEstimate
+        XCTAssertNotNil(initial)
+        fail = true
+        f.now.addTimeInterval(10)
+        await controller.refreshWalkingTimeEstimate(origin: f.origin, force: true, context: { f.context })
+        XCTAssertEqual(controller.walkingTimeEstimate?.fetchedAt, initial?.fetchedAt)
+        XCTAssertEqual(controller.walkingTimeEstimate?.minutes, initial?.minutes)
+        f.now.addTimeInterval(3600)
+        XCTAssertFalse(controller.walkingTimeEstimate?.isValid(for: f.origin, currentLocation: f.location, now: f.now) ?? true)
+    }
+
+    @MainActor
     func testStationExitAutomaticallyRequestsDrivingAgain() async {
         let f = Fixture()
         defer { f.clean() }
@@ -33,7 +79,7 @@ final class DrivingEstimateTests: XCTestCase {
         let source = try String(contentsOfFile: "NextPATCOTrain/HomeScreenModel.swift", encoding: .utf8)
         let body = try XCTUnwrap(source.components(separatedBy: "private func refreshTravelTimeEstimatesNow").last)
         let preparation = try XCTUnwrap(body.range(of: "adoptSharedTrip(prepared.snapshot)"))
-        let mode = try XCTUnwrap(body.range(of: "reachability.currentReachabilityMode == .driving"))
+        let mode = try XCTUnwrap(body.range(of: "let mode = prepared.snapshot.guidance?.mode"))
         XCTAssertLessThan(preparation.lowerBound, mode.lowerBound)
         XCTAssertTrue(source.contains("await travelEstimateActions.run"))
     }
@@ -72,8 +118,10 @@ final class DrivingEstimateTests: XCTestCase {
 
     func testHomeAutomaticRefreshDoesNotForceTravelEstimates() throws {
         let source = try String(contentsOfFile: "NextPATCOTrain/HomeScreenModel.swift", encoding: .utf8)
-        XCTAssertTrue(source.contains("refreshWalkingTimeEstimate(origin: origin, force: forceLocationRefresh)"))
-        XCTAssertTrue(source.contains("refreshDriveTimeEstimate(origin: origin, force: forceLocationRefresh)"))
+        XCTAssertTrue(source.contains("refreshTravelTimeEstimatesNow(origin: origin, force: forceLocationRefresh)"))
+        XCTAssertTrue(source.contains("refreshWalkingTimeEstimate(origin: origin, force: force)"))
+        XCTAssertTrue(source.contains("refreshDriveTimeEstimate(origin: origin, force: force)"))
+        XCTAssertFalse(source.contains("async let driving:"))
         XCTAssertFalse(source.contains("refreshDriveTimeEstimate(origin: origin, force: true)"))
     }
 

@@ -77,14 +77,23 @@ Reminder availability and permission prompts can vary; skips require review.
 Automation cannot guarantee iOS background delivery. No outside testers are
 required for this short check on your own phone:
 
-1. Upgrade over the previous build without uninstalling. Confirm saved routes.
-2. Inspect small/medium Home Screen and rectangular Lock Screen widgets. Reverse
+1. Upgrade over the previous build without uninstalling. Before opening the app,
+   confirm the Home Screen still shows the saved route and upcoming trains.
+2. With location enabled and a network connection, tap refresh on the medium
+   widget three times, waiting for each result. The hourglass should clear and
+   the location time should advance even if the recommended train stays the same.
+   Repeat with two quick taps; the newest result must persist. If stuck, note the
+   tap times and capture the screen and diagnostics. Match the request ID from
+   "Widget refresh handed off" to "Home Screen manual refresh". A prepared result
+   does not prove the phone redrew it.
+3. Inspect small/medium Home Screen and rectangular Lock Screen widgets. Reverse
    the route, open the app from each, and confirm consistent endpoints.
-3. Enable airplane mode. Open the app and widgets; schedules should remain usable
-   where valid and location-based recommendations must not appear freshly verified.
-4. Start tracking, lock the phone, reopen, cancel, and reopen again. No active trip
+4. Enable airplane mode. Refresh the widget. Valid saved schedules should remain
+   usable, and estimates must not be presented as newly verified. Restore the
+   connection and confirm a new tap recovers without removing the widget.
+5. Start tracking, lock the phone, reopen, cancel, and reopen again. No active trip
    or Live Activity should return after cancellation.
-5. Check large text, denied location, and re-enabled location. Confirm controls
+6. Check large text, denied location, and re-enabled location. Confirm controls
    remain usable and the app does not claim an unverified destination arrival.
 
 Physical GPS/tunnel performance, battery use over a trip, notification delivery,

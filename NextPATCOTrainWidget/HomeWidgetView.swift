@@ -18,88 +18,103 @@ struct NextPATCOTrainWidgetEntryView: View {
         pendingOriginId = SharedWidgetReachabilityState.pending()?.originId
     }
 
+    @ViewBuilder private var refreshIndicator: some View {
+        if let outcome = entry.refreshOutcome {
+            Circle()
+                .fill(outcome == .fresh ? Color.green : outcome == .cached ? Color.yellow : Color.red)
+                .frame(width: 7, height: 7)
+                .layoutPriority(1)
+                .accessibilityLabel(Text(outcome.rawValue))
+            let time = PATCOClock.formattedTime(entry.refreshedAt, format: "hh:mm:ss", timeZone: entry.timeZone)
+            ViewThatFits(in: .horizontal) {
+                Text(time)
+                    .font(.system(size: widgetFamily == .systemSmall ? 10 : 12, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(.white)
+                    .fixedSize()
+                Color.clear.frame(width: 0, height: 0)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text("Refreshed at \(time)"))
+        }
+    }
+
+    private var routeLabel: some View {
+        ViewThatFits(in: .horizontal) {
+            if let full = entry.fullRouteTitle, full != entry.routeTitle {
+                Text(full).lineLimit(1).fixedSize()
+            }
+            Text(entry.routeTitle)
+        }
+        .accessibilityLabel(Text(entry.fullRouteTitle ?? entry.routeTitle))
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: widgetFamily == .systemSmall ? 6 : 8) {
+        VStack(alignment: .leading, spacing: widgetFamily == .systemSmall ? 2 : 4) {
             if widgetFamily == .systemSmall {
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 2) {
-                        Text("PATCO")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(Color.patcoGold)
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                        Spacer(minLength: 0)
-                        WidgetRouteControls(originId: entry.originId, mode: entry.reachabilityMode, routeRevision: entry.routeRevision, workingAction: entry.workingAction, renderDate: entry.date, size: 22)
-                    }
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
-                        Text(entry.routeTitle)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.92))
-                            .lineLimit(2)
-                        if reachabilityEnabled && entry.locationFreshness == .unavailable {
-                            Image(systemName: "location.slash")
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text("PATCO")
+                                .font(.system(size: 13, weight: .bold))
                                 .foregroundStyle(Color.patcoGold)
-                                .accessibilityLabel("Location unavailable")
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                            if entry.refreshOutcome != nil {
+                                HStack(spacing: 2) { refreshIndicator }
+                            }
                         }
+                        Spacer(minLength: 0)
+                        WidgetRouteControls(originId: entry.originId, mode: entry.isAtStation ? nil : entry.reachabilityMode, routeRevision: nil, refreshDate: entry.refreshedAt, size: 28)
+                            .layoutPriority(2)
                     }
-                    .font(.system(size: 10))
+                    routeLabel
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(scheduleNotice == nil ? 2 : 1)
+                        .minimumScaleFactor(0.82)
+                    scheduleBanner
                 }
             } else {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Next PATCO Train")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(Color.patcoGold)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.72)
-                    Text(entry.routeTitle)
+                    HStack(spacing: 5) {
+                        Text("Next PATCO Train")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(Color.patcoGold)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.72)
+                            .layoutPriority(1)
+                        refreshIndicator
+                    }
+                    routeLabel
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.92))
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
 
-                    if entry.specialScheduleTitle != nil {
-                        Label("Special schedule", systemImage: "calendar.badge.exclamationmark")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(Color.patcoGold)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.78)
-                    }
+                    scheduleBanner
                 }
                 .layoutPriority(1)
 
                 Spacer()
 
-                HStack(spacing: 6) {
-                    if widgetFamily == .systemSmall && entry.locationFreshness == .unavailable {
-                        Image(systemName: "location")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(Color.patcoGold)
-                            .frame(width: 30, height: 30)
-                            .background(.white.opacity(0.10), in: Circle())
-                            .accessibilityLabel(entry.locationRequestFailed || entry.locationTimestamp == nil ? "Location unavailable. Your arrival time can't be estimated." : "Tap refresh to check which train you can make")
-                    }
-
-                    WidgetRouteControls(originId: entry.originId, mode: entry.reachabilityMode, routeRevision: entry.routeRevision, workingAction: entry.workingAction, renderDate: entry.date)
-
-                }
-                .fixedSize(horizontal: true, vertical: false)
+                WidgetRouteControls(originId: entry.originId, mode: entry.isAtStation ? nil : entry.reachabilityMode, routeRevision: entry.routeRevision, refreshDate: entry.refreshedAt)
+                    .layoutPriority(2)
             }
             }
 
             Group {
                 if entry.departures.isEmpty {
                     Spacer()
-                    Text(entry.refreshRequired ? "Schedule unavailable" : entry.hasUnconfirmedTimes ? "Clock-change schedule" : entry.routeUpdating ? "Updating route" : entry.scheduleExpired ? "Schedule unavailable" : "No upcoming trains")
+                    Text(emptyTitle)
                         .font(.headline)
                         .foregroundStyle(.white)
-                    Text(
-                        entry.refreshRequired ? "Refresh or open the app for current departures." : entry.hasUnconfirmedTimes ? "Some overnight departures aren't shown. Check the PDF in the app." : entry.routeUpdating ? "Refresh to load departures for your selected route." : entry.scheduleExpired
-                            ? "Open Next PATCO Train to download the current schedule."
-                            : "Open Next PATCO Train to pick stations."
-                    )
-                        .font(.caption2)
-                        .foregroundStyle(.white.opacity(0.68))
+                    emptyScheduleMessage
+                        .font(footerFont)
+                        .frame(maxWidth: .infinity)
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(.white)
                 } else {
                     departureList
                 }
@@ -107,33 +122,12 @@ struct NextPATCOTrainWidgetEntryView: View {
 
             Spacer(minLength: 0)
 
-            Group {
-                if let status = entry.scheduleStatus, !entry.departures.isEmpty {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(status)
-                        Link(destination: entry.schedulePDFURL ?? URL(string: "https://www.ridepatco.org/schedules/schedules.asp")!) {
-                            Label(entry.schedulePDFURL == nil ? "Check PATCO special schedules" : "Check PATCO's PDF for train times", systemImage: "arrow.up.right")
-                        }
-                        .accessibilityHint(entry.schedulePDFURL == nil ? "Opens PATCO's official schedules page in your browser" : "Opens the special schedule PDF")
-                    }
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(Color.patcoGold)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .layoutPriority(1)
-                } else if entry.hasUnconfirmedTimes {
-                    Text("Clock change: check schedule PDF")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(Color.patcoGold)
-                        .lineLimit(2)
-                } else if widgetFamily != .systemSmall {
-                    widgetStatusLine
-                        .contentTransition(.identity)
-                        .animation(nil, value: entry.refreshedAt)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .multilineTextAlignment(.center)
-                }
+            if !entry.departures.isEmpty {
+                widgetStatusLine
+                    .contentTransition(.identity)
+                    .animation(nil, value: entry.refreshedAt)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .multilineTextAlignment(.center)
             }
         }
         .containerBackground(for: .widget) {
@@ -143,86 +137,235 @@ struct NextPATCOTrainWidgetEntryView: View {
                 endPoint: .bottomTrailing
             )
         }
-        .widgetURL(URL(string: widgetFamily == .systemSmall && entry.scheduleStatus != nil && !entry.departures.isEmpty
-            ? "https://www.ridepatco.org/schedules/schedules.asp" : "patconext://widget"))
+        .widgetURL(URL(string: "patconext://widget"))
     }
 
     @ViewBuilder
     private var departureList: some View {
         let departures = displayedDepartures
+        let wideColumn = departures.contains { PATCOClock.needsTimeZone($0.departureDate, relativeTo: $0.arrivalDate) }
         VStack(spacing: departureRowSpacing) {
             ForEach(Array(departures.enumerated()), id: \.element.id) { index, departure in
-                departureRow(departure, previousDeparture: index > 0 ? departures[index - 1].departureDate : nil)
+                departureRow(departure, previousDeparture: index > 0 ? departures[index - 1].departureDate : nil, wideColumn: wideColumn)
             }
         }
     }
 
-    private var displayedDepartures: [Departure] {
-        guard prioritizesCatchability else {
+    private var displayedDepartures: [WidgetDepartureRow] {
+        guard hasCurrentCatchability,
+              let anchor = WidgetDepartureSelection.displayAnchor(entry.departures, statuses: entry.catchStatuses,
+                                                                  comfortable: .reachable, tight: .tight) else {
             return WidgetDepartureSelection.select(entry.departures, limit: displayLimit)
         }
-        return WidgetDepartureSelection.prioritized(entry.departures, limit: displayLimit,
-            isRecommended: { entry.catchStatuses[$0.id] == .reachable })
-    }
-
-    private var prioritizesCatchability: Bool {
-        (widgetFamily == .systemSmall || widgetFamily == .systemMedium)
-            && hasCurrentCatchability
+        return WidgetDepartureSelection.prioritized(entry.departures, limit: displayLimit) {
+            $0.id == anchor
+        }
     }
 
     private var hasCurrentCatchability: Bool {
-        reachabilityEnabled && entry.locationFreshness == .fresh && !entry.isAtStation
-            && !(entry.originId != nil && pendingOriginId == entry.originId)
+        entry.hasCurrentCatchability(enabled: reachabilityEnabled, pendingOriginId: pendingOriginId)
+    }
+
+    private var scheduleNotice: String? {
+        if entry.schedulePDFURL != nil { return widgetFamily == .systemSmall ? "Check schedule" : "Check PATCO’s special schedule" }
+        if entry.hasUnconfirmedTimes { return "Confirm overnight departures" }
+        if let status = entry.scheduleStatus {
+            if widgetFamily == .systemSmall { return "Check schedule" }
+            if status.hasPrefix("Schedule last checked at ") { return status }
+            if let time = status.components(separatedBy: "Last verified at ").dropFirst().first {
+                return "Schedule last checked at " + time
+            }
+            return "Schedule may have changed"
+        }
+        if entry.savedTimetableOnly || entry.scheduleRefreshSucceeded == false { return "Saved train times" }
+        if entry.specialScheduleTitle != nil {
+            return widgetFamily == .systemSmall ? "Special schedule" : "Special schedule applied"
+        }
+        if entry.serviceEndedToday {
+            return widgetFamily == .systemSmall ? "No more trains today" : "No more trains scheduled today."
+        }
+        return nil
+    }
+
+    @ViewBuilder private var scheduleBanner: some View {
+        if let notice = scheduleNotice, !entry.departures.isEmpty {
+            Group {
+                if entry.scheduleStatus != nil || entry.hasUnconfirmedTimes {
+                    Link(destination: entry.schedulePDFURL ?? URL(string: "https://www.ridepatco.org/schedules/schedules.asp")!) {
+                        Label(notice, systemImage: "arrow.up.right.square")
+                    }
+                    .accessibilityLabel(Text(notice))
+                    .accessibilityHint("Opens PATCO's schedule")
+                } else {
+                    Label(notice, systemImage: "calendar")
+                }
+            }
+            .font(.system(size: widgetFamily == .systemSmall ? 11 : 12, weight: .regular))
+            .foregroundStyle(Color.patcoGold)
+            .lineLimit(1)
+            .minimumScaleFactor(0.85)
+        }
     }
 
     private var recommendedID: UUID? {
         guard hasCurrentCatchability else { return nil }
-        return entry.departures.first { entry.catchStatuses[$0.id] == .reachable }?.id
+        return entry.firstComfortableID
     }
 
-    @ViewBuilder
-    private var widgetStatusLine: some View {
-        if !reachabilityEnabled {
-            EmptyView()
-        } else if pendingOriginId == entry.originId,
-           entry.originId != nil {
-            Label("Refresh to update travel estimate", systemImage: "arrow.clockwise")
-                .font(.system(size: 9, weight: .regular))
-                .foregroundStyle(Color.patcoGold.opacity(0.64))
-                .lineLimit(1)
-                .minimumScaleFactor(0.72)
+    private var leaveByMessage: String? {
+        guard let id = recommendedID, let deadline = entry.leaveByDates[id],
+              let stamp = entry.guidanceTimestamp else { return nil }
+        return WidgetTimelinePolicy.leaveByMessage(deadline: deadline, guidanceTimestamp: stamp, at: entry.date)
+    }
+
+    private var modeName: String? {
+        entry.reachabilityMode.map { $0 == .driving ? "Drive" : "Walk" }
+    }
+
+    private var stationTime: String {
+        modeName.map { "\($0) time" } ?? "Time to station"
+    }
+
+    private var emptyTitle: String {
+        if entry.routeUpdating { return "Updating route…" }
+        if entry.hasUnconfirmedTimes { return "Confirm overnight departures" }
+        if entry.refreshRequired || entry.scheduleExpired { return "Train times are currently unavailable." }
+        return "No upcoming departures."
+    }
+
+    @ViewBuilder private var emptyScheduleMessage: some View {
+        if entry.routeUpdating {
+            Text("Tap to open the app.")
+        } else if entry.hasUnconfirmedTimes {
+            Text("Open the app to check the schedule.")
+        } else if entry.refreshRequired || entry.scheduleExpired || entry.routeUpdating {
+            refreshFooter("Retry loading departures") { Text("Tap \(icon) to retry.") }
         } else {
-            switch entry.locationFreshness {
-            case .fresh:
-                Text("Updated \(entry.refreshedAt.formatted(date: .omitted, time: .shortened))")
-                    .font(.system(size: 9, weight: .regular))
-                    .foregroundStyle(.white.opacity(0.44))
-            case .recent:
-                Label(
-                    entry.locationRequestFailed ? "Location unavailable · Your arrival time can't be estimated" : "Tap refresh to check which train you can make",
-                    systemImage: "location"
-                )
-                .font(.system(size: 9, weight: .regular))
-                .foregroundStyle(Color.patcoGold.opacity(0.64))
-                .lineLimit(1)
-                .minimumScaleFactor(0.72)
-            case .unavailable:
-                Label(
-                    entry.locationRequestFailed || entry.locationTimestamp == nil ? "Location unavailable · Your arrival time can't be estimated" : "Tap refresh to check which train you can make",
-                    systemImage: "location"
-                )
-                .font(.system(size: 9, weight: .regular))
-                .foregroundStyle(Color.patcoGold.opacity(0.64))
-                .lineLimit(1)
-                .minimumScaleFactor(0.72)
+            Text("Open the app for more times.")
+        }
+    }
+
+    private var icon: Text {
+        Text(Image(systemName: "arrow.clockwise")).foregroundColor(.patcoGold)
+    }
+
+    private var footerFont: Font {
+        .system(size: widgetFamily == .systemSmall ? 12 : 13, weight: .regular)
+    }
+
+    private func refreshFooter(_ message: String, @ViewBuilder label: () -> some View) -> some View {
+        Toggle(isOn: false, intent: RefreshPATCOWidgetIntent()) {
+            label()
+            .font(footerFont)
+            .lineLimit(2)
+            .fixedSize(horizontal: false, vertical: true)
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+        }
+        .toggleStyle(WidgetActionStyle(workingLabel: "Updating train times", progressFont: footerFont))
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(message))
+        .accessibilityHint("Refreshes train times and available travel estimates")
+        .id(entry.refreshedAt)
+    }
+
+    private var widgetStatusLine: some View {
+        footer
+            .font(footerFont)
+            .lineLimit(2)
+            .foregroundStyle(.white)
+            .minimumScaleFactor(0.88)
+    }
+
+    @ViewBuilder private var footer: some View {
+        if reachabilityEnabled {
+            if entry.permissionRequired {
+                Link(destination: URL(string: "patconext://widget")!) {
+                    ViewThatFits {
+                        Text("Open the app to enable location access.").fixedSize()
+                        Text("Enable location in the app.")
+                    }
+                }
+            } else if entry.isAtStation, let name = entry.originName {
+                let station = name.replacingOccurrences(of: " and ", with: " & ")
+                HStack(spacing: 4) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(WidgetCatchStatus.reachable.color)
+                        .accessibilityHidden(true)
+                    ViewThatFits(in: .horizontal) {
+                        Text("You’re at \(station) station").fixedSize()
+                        Text("You’re at \(station)").fixedSize()
+                        Text("You’re at your station")
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("You’re at \(name) station")
+            } else if let stamp = entry.lastAtOrigin {
+                let time = PATCOClock.formattedTime(stamp, format: "h:mm a", timeZone: entry.timeZone)
+                let name = entry.originName.map { "\($0) station" } ?? "your station"
+                refreshFooter("Last location: \(name) at \(time). Refresh location.") {
+                    ViewThatFits(in: .horizontal) {
+                        Text("Last location: \(name) at \(time) \(icon)").fixedSize()
+                        Text("Last location: \(name) at \(time) \(icon)")
+                    }
+                }
+            } else if entry.stationConfirmationExpired {
+                refreshFooter("Refresh to update your location") {
+                    Text("Tap \(icon) to update your location")
+                }
+            } else if entry.schedulePDFURL != nil || entry.hasUnconfirmedTimes || entry.scheduleExpired {
+                Link("Check train times", destination: entry.schedulePDFURL ?? URL(string: "https://www.ridepatco.org/schedules/schedules.asp")!)
+            } else if entry.savedTimetableOnly {
+                refreshFooter("Update saved train times") {
+                    Text("Train times may be outdated. Tap \(icon) to update.")
+                }
+            } else if locationUnavailable {
+                refreshFooter("Your location is currently unavailable. Try refreshing later.") {
+                    ViewThatFits(in: .horizontal) {
+                        Text("Your location is currently unavailable. Try refreshing later.").fixedSize()
+                        Text("Location unavailable. Try refreshing later.")
+                    }
+                }
+            } else if entry.guidanceExpired {
+                refreshFooter("Refresh for leave-by times") {
+                    Text("Tap \(icon) for leave-by times")
+                }
+            } else if let leave = leaveByMessage {
+                HStack(spacing: 4) {
+                    Text(leave).fontWeight(.semibold).fixedSize()
+                    if widgetFamily != .systemSmall, leave != "Leave now", let stamp = entry.estimateUpdatedAt {
+                        let time = PATCOClock.formattedTime(stamp, format: "h:mm a", timeZone: entry.timeZone)
+                        ViewThatFits(in: .horizontal) {
+                            Text("· \(modeName ?? "Travel") time estimated at \(time)").fixedSize()
+                            Text("· Estimated at \(time)").fixedSize()
+                            Color.clear.frame(width: 0, height: 0)
+                        }
+                        .foregroundStyle(.white.opacity(0.8))
+                    }
+                }
+            } else if hasCurrentCatchability && !entry.catchStatuses.isEmpty {
+                if entry.catchStatuses.values.contains(.tight) {
+                    Text("Leave now to catch this train.")
+                } else if entry.catchStatuses.values.allSatisfy({ $0 == .likelyMiss }) {
+                    Text("You may not reach the station in time.")
+                }
+            } else {
+                refreshFooter("\(stationTime) unavailable. Retry.") {
+                    Text("\(stationTime) unavailable. Tap \(icon) to retry.")
+                }
             }
         }
+    }
+
+    private var locationUnavailable: Bool {
+        entry.locationTimestamp == nil || (entry.locationRequestFailed && entry.catchStatuses.isEmpty)
     }
 
     private var displayLimit: Int {
         switch widgetFamily {
         case .systemSmall:
-            3
+            (scheduleNotice != nil || (reachabilityEnabled && locationUnavailable && !entry.permissionRequired)) ? 2 : 3
         case .systemLarge:
             10
         default:
@@ -235,22 +378,29 @@ struct NextPATCOTrainWidgetEntryView: View {
         case .systemLarge:
             5
         case .systemMedium:
-            6
+            4
         default:
-            5
+            2
         }
     }
 
-    private func departureRow(_ departure: Departure, previousDeparture: Date?) -> some View {
+    private func departureRow(_ departure: WidgetDepartureRow, previousDeparture: Date?, wideColumn: Bool) -> some View {
         let needsRefresh = entry.originId != nil
             && pendingOriginId == entry.originId
         let catchStatus = needsRefresh || !reachabilityEnabled ? nil : entry.catchStatuses[departure.id]
         let departureText = departureTimeText(for: departure)
         let arrivalText = arrivalTimeText(for: departure)
-        let recommendation = departure.id == recommendedID ? ", Recommended" : ""
+        let recommendation = departure.id == recommendedID ? ", Recommended train" : ""
         let deadline = departure.id == recommendedID
-            ? entry.leaveByDates[departure.id].map { ", Leave by \(PATCOClock.timeText($0))" } ?? "" : ""
-        let statusDescription = catchStatus.map { ", \($0.accessibilityDescription)" } ?? ""
+            ? leaveByMessage.map { ", \($0)" } ?? "" : ""
+        let statusDescription = catchStatus.map {
+            ", " + $0.accessibilityDescription
+        } ?? ""
+        let departureColor = catchStatus?.color ?? .white
+        let tightIcon = Image(systemName: catchStatus == .likelyMiss ? "minus.circle" : "clock")
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(departureColor)
+            .accessibilityHidden(true)
         let day = WidgetDepartureDay.label(for: departure.departureDate, relativeTo: entry.date, timeZone: entry.timeZone)
         let visibleDay = WidgetDepartureDay.groupLabel(for: departure.departureDate,
             previousDeparture: previousDeparture, relativeTo: entry.date, timeZone: entry.timeZone)
@@ -261,33 +411,34 @@ struct NextPATCOTrainWidgetEntryView: View {
                 HStack(spacing: 3) {
                 Text(departureText)
                     .font(.system(size: 17, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(catchStatus?.color ?? .white)
+                    .foregroundStyle(departureColor)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
+                if catchStatus == .tight || catchStatus == .likelyMiss { tightIcon }
                 if let day = visibleDay {
                     Text(day)
-                        .font(.system(size: 9, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.8))
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(Color.patcoGold)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                 }
                 }
-                    .frame(maxWidth: .infinity, minHeight: 27, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: 21, alignment: .leading)
                     .padding(.horizontal, 8)
-                    .background((catchStatus?.color ?? .white).opacity(0.10),
+                    .background(departureColor.opacity(0.10),
                                 in: RoundedRectangle(cornerRadius: 6))
             } else {
             HStack(alignment: .center, spacing: 6) {
             VStack(alignment: .leading, spacing: 0) {
             if let day = visibleDay {
-                Text(day).font(.system(size: 9)).foregroundStyle(.white.opacity(0.8))
+                Text(day).font(.system(size: 10, weight: .bold)).foregroundStyle(Color.patcoGold)
             }
             Text(departureText)
                 .font(.system(size: 19, weight: .semibold).monospacedDigit())
-                .foregroundStyle(catchStatus?.color ?? .white)
+                .foregroundStyle(departureColor)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
-                .frame(width: displayedDepartures.contains { PATCOClock.needsTimeZone($0.departureDate, relativeTo: $0.arrivalDate) } ? 135 : 100, alignment: .leading)
+                .frame(width: wideColumn ? 135 : 100, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -306,7 +457,7 @@ struct NextPATCOTrainWidgetEntryView: View {
         .overlay(alignment: .leading) {
             if departure.id == recommendedID {
                 RoundedRectangle(cornerRadius: 1.5)
-                    .fill(catchStatus?.color ?? .clear)
+                    .fill(departureColor)
                     .frame(width: 3)
                     .padding(.vertical, 3)
                     .accessibilityHidden(true)
@@ -316,12 +467,12 @@ struct NextPATCOTrainWidgetEntryView: View {
         .accessibilityLabel(spokenDescription)
     }
 
-    private func departureTimeText(for departure: Departure) -> String {
+    private func departureTimeText(for departure: WidgetDepartureRow) -> String {
         PATCOClock.formattedTime(departure.departureDate, format: "h:mm a", timeZone: entry.timeZone)
             + PATCOClock.timeZoneSuffix(departure.departureDate, relativeTo: departure.arrivalDate)
     }
 
-    private func arrivalTimeText(for departure: Departure) -> String {
+    private func arrivalTimeText(for departure: WidgetDepartureRow) -> String {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = entry.timeZone
 
@@ -340,58 +491,42 @@ private struct WidgetRouteControls: View {
     let originId: Station.ID?
     let mode: SharedReachabilityModeStore.Mode?
     let routeRevision: Int?
-    let workingAction: WidgetActionProgress.Kind?
-    let renderDate: Date
+    let refreshDate: Date
     var size: CGFloat = 30
 
     private var displayedMode: SharedReachabilityModeStore.Mode? {
-        mode ?? .driving
+        mode
     }
 
     var body: some View {
         HStack(spacing: size < 30 ? 4 : 6) {
             if originId != nil, let routeRevision {
-                Toggle(isOn: workingAction == .reverse, intent: ReversePATCOWidgetRouteIntent(expectedRevision: routeRevision)) {
+                Toggle(isOn: false, intent: ReversePATCOWidgetRouteIntent(expectedRevision: routeRevision)) {
                     Image(systemName: "arrow.left.arrow.right")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(Color.patcoGold)
-                        .contentTransition(.identity)
                 }
-                    .id("reverse-\(renderDate.timeIntervalSinceReferenceDate)")
-                    .transition(.identity)
-                    .accessibilityLabel("Reverse route")
-                    .accessibilityValue(workingAction == .reverse ? "Updating" : "")
+                .toggleStyle(WidgetActionStyle(workingLabel: "Reversing route"))
+                .accessibilityLabel("Reverse route")
             }
-            if let originId, let mode = displayedMode {
-                Toggle(isOn: workingAction == .mode, intent: TogglePATCOReachabilityModeIntent(originId: originId, currentMode: mode)) {
+            if WidgetReachabilitySettings.isEnabled, let originId, let mode = displayedMode {
+                Toggle(isOn: false, intent: TogglePATCOReachabilityModeIntent(originId: originId, currentMode: mode)) {
                     Image(systemName: mode == .driving ? "car.fill" : "figure.walk")
-                        .font(.caption.weight(.bold))
                         .foregroundStyle(WidgetReachabilitySettings.isEnabled ? Color.patcoGold : .gray)
-                        .contentTransition(.identity)
                 }
-                .id("mode-\(renderDate.timeIntervalSinceReferenceDate)")
-                .transition(.identity)
+                .toggleStyle(WidgetActionStyle(workingLabel: "Switching travel mode"))
                 .disabled(!WidgetReachabilitySettings.isEnabled)
-                .accessibilityValue(workingAction == .mode ? "Updating" : "")
                 .accessibilityLabel(!WidgetReachabilitySettings.isEnabled
                     ? "Travel mode. Widget reachability is off"
                     : mode == .driving ? "Driving estimate. Switch to walking" : "Walking estimate. Switch to driving")
             }
-            Toggle(isOn: workingAction == .refresh, intent: RefreshPATCOWidgetIntent()) {
+            Toggle(isOn: false, intent: RefreshPATCOWidgetIntent()) {
                 Image(systemName: "arrow.clockwise")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(WidgetReachabilitySettings.isEnabled ? Color.patcoGold : .gray)
-                    .contentTransition(.identity)
             }
-                .id("refresh-\(renderDate.timeIntervalSinceReferenceDate)")
-                .transition(.identity)
-                .disabled(!WidgetReachabilitySettings.isEnabled)
-                .accessibilityLabel("Refresh departures and travel estimates")
-                .accessibilityValue(workingAction == .refresh ? "Updating" : "")
+            .toggleStyle(WidgetActionStyle(workingLabel: "Refreshing"))
+            .accessibilityLabel(WidgetReachabilitySettings.isEnabled ? mode.map { "Refresh departures and \($0 == .driving ? "drive" : "walk") time to station" } ?? "Refresh departures and time to station" : "Refresh departures")
         }
-        .toggleStyle(WidgetImmediateProgressStyle(size: size))
-        .animation(nil, value: renderDate)
-        .animation(nil, value: workingAction)
+        // Only the tapped control changes optimistically. Each new timeline resets all three.
+        .id(refreshDate)
+        .buttonStyle(WidgetControlStyle(size: size))
         .animation(nil, value: mode)
         .animation(nil, value: routeRevision)
         .fixedSize(horizontal: true, vertical: false)
@@ -399,29 +534,47 @@ private struct WidgetRouteControls: View {
 
 }
 
-// The host can show the pressed control immediately. A new entry identity above
-// discards that temporary state, including on the prebuilt timeout entry.
-private struct WidgetImmediateProgressStyle: ToggleStyle {
-    @Environment(\.isEnabled) private var isEnabled
-    let size: CGFloat
+private struct WidgetActionStyle: ToggleStyle {
+    let workingLabel: String
+    var progressFont: Font? = nil
 
     func makeBody(configuration: Configuration) -> some View {
         Button {
             configuration.isOn.toggle()
         } label: {
-            ZStack {
-                configuration.label.opacity(configuration.isOn ? 0 : 1)
-                Image(systemName: "hourglass")
-                    .opacity(configuration.isOn ? 1 : 0)
+            Group {
+                if configuration.isOn {
+                    if let progressFont {
+                        Text("Updating train times…")
+                            .font(progressFont)
+                            .fontWeight(.regular)
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                    } else {
+                        Image(systemName: "hourglass")
+                            .font(.caption.weight(.bold))
+                    }
+                } else {
+                    configuration.label
+                }
             }
-            .font(.caption.weight(.bold))
-            .foregroundStyle(isEnabled ? Color.patcoGold : .gray)
-            .frame(width: size, height: size)
-            .background(.white.opacity(0.10), in: Circle())
+            .font(progressFont ?? .caption.weight(.bold))
+            .foregroundStyle(Color.patcoGold)
             .contentTransition(.identity)
         }
-        .buttonStyle(.plain)
-        .accessibilityValue(configuration.isOn ? "Updating" : "")
+        .accessibilityRemoveTraits(.isToggle)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityValue(configuration.isOn ? workingLabel : "")
+    }
+}
+private struct WidgetControlStyle: ButtonStyle {
+    let size: CGFloat
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .frame(width: size, height: size)
+            .background(.white.opacity(configuration.isPressed ? 0.24 : 0.10), in: Circle())
+            .contentShape(Circle())
     }
 }
 
@@ -433,7 +586,10 @@ struct NextPATCOTrainHomeWidget: Widget {
             NextPATCOTrainWidgetEntryView(entry: entry)
         }
         .configurationDisplayName("Next PATCO Train")
-        .description("See the next PATCO trains from Ashland to 15/16th and Locust.")
+        .description("See upcoming departures and refresh for leave-by times.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+        .onBackgroundURLSessionEvents(matching: WidgetScheduleTransfers.identifier) { _, completion in
+            WidgetScheduleTransfers.shared.reconnect(completion: completion)
+        }
     }
 }

@@ -91,12 +91,7 @@ enum StationTravelMode {
     }
 
     var stationBufferMinutes: Int {
-        switch self {
-        case .walking:
-            2
-        case .driving:
-            3
-        }
+        StationAccessAllowance.minutes(driving: self == .driving)
     }
 
     var mapsDirectionsMode: String {
@@ -210,12 +205,18 @@ enum TrainCatchStatus {
     func departureDeadlineTimes(for departure: Departure) -> (leaveBy: String, stationBy: String)? {
         guard leaveByText != nil, let leaveByDate, let travelMode else { return nil }
         let stationArrivalDeadline = departure.departureDate.addingTimeInterval(
-            -TimeInterval(travelMode.stationBufferMinutes * 60)
+            -TimeInterval(SharedRouteStationTime.minutes(for: departure, driving: travelMode == .driving) * 60)
         )
         return (
             PATCOClock.timeText(leaveByDate),
             PATCOClock.timeText(stationArrivalDeadline)
         )
+    }
+
+    func stationArrivalTargetText(for departure: Departure) -> String? {
+        guard let deadlines = departureDeadlineTimes(for: departure), let travelMode else { return nil }
+        let minutes = SharedRouteStationTime.minutes(for: departure, driving: travelMode == .driving)
+        return "Arrive by \(deadlines.stationBy) to allow \(minutes) minutes before the \(PATCOClock.timeText(departure.departureDate)) train."
     }
 
     var imminentLeaveText: String? {
@@ -231,7 +232,7 @@ enum TrainCatchStatus {
         return "Leave in \(minuteText) (about \(timeText))"
     }
 
-    private var leaveByDate: Date? {
+    var leaveByDate: Date? {
         switch self {
         case .atStation:
             nil

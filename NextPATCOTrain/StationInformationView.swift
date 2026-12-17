@@ -1,4 +1,5 @@
 import SwiftUI
+import MapKit
 import SafariServices
 import WebKit
 
@@ -11,8 +12,9 @@ struct BrowserURL: Identifiable {
 }
 
 struct StationInformationDestination: Identifiable {
-    let stationName: String
+    let station: Station
     let url: URL
+    var stationName: String { station.name }
 
     var id: String {
         "\(stationName)|\(url.absoluteString)"
@@ -94,43 +96,61 @@ private struct StationInformationWebView: UIViewRepresentable {
 }
 
 private struct StationInformationBrowser: View {
-    @Environment(\.openURL) private var openURL
-
-    let url: URL
+    let destination: StationInformationDestination
 
     @State private var loadState: StationInformationLoadState = .loading
     @State private var reloadID = UUID()
 
+    private var showsSavedLocation: Bool {
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-offlineStationPreview") { return true }
+        #endif
+        return loadState == .failed
+    }
+
     var body: some View {
+        let url = destination.url
         ZStack {
             StationInformationWebView(url: url, loadState: $loadState)
                 .id(reloadID)
                 .id(url)
 
-            if loadState == .loading {
+            if loadState == .loading && !showsSavedLocation {
                 ProgressView("Loading station information...")
                     .padding(18)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
-            } else if loadState == .failed {
-                ContentUnavailableView {
-                    Label("Unable to Load Station Information", systemImage: "wifi.exclamationmark")
-                } description: {
-                    Text("Check your connection, then try again.")
-                } actions: {
-                    Button("Try Again") {
-                        loadState = .loading
-                        reloadID = UUID()
+                    .patcoBrandedPanel()
+            } else if showsSavedLocation {
+                let station = destination.station
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Label("Saved station location", systemImage: "mappin.and.ellipse")
+                            .font(.headline)
+                        let region = MKCoordinateRegion(center: station.coordinate,
+                            latitudinalMeters: 700, longitudinalMeters: 700)
+                        Map(initialPosition: .region(region)) {
+                            Marker(station.name, coordinate: station.coordinate).tint(Color.patcoWine)
+                        }
+                        .frame(height: 220)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .accessibilityLabel("Map of \(station.name) Station")
+                        Text("\(station.latitude.formatted(.number.precision(.fractionLength(5)))), \(station.longitude.formatted(.number.precision(.fractionLength(5))))")
+                            .font(.caption.monospacedDigit())
+                            .textSelection(.enabled)
+                        Text("Live station information, including accessibility updates, is unavailable. Map details may also be limited offline.")
+                            .foregroundStyle(.secondary)
+                        Button("Retry official station information") {
+                            loadState = .loading
+                            reloadID = UUID()
+                        }
+                        .buttonStyle(PATCOPrimaryButtonStyle())
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Color.patcoWine)
-
-                    Button("Open in Safari") {
-                        openURL(url)
-                    }
-                    .buttonStyle(.bordered)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(16)
+                    .patcoBrandedPanel()
+                    .padding(.vertical, 16)
                 }
-                .padding()
-                .background(Color.white)
+                .background(PATCOHomeBackground())
+                .accessibilityIdentifier("station.savedLocation")
             }
         }
         .background(Color.white)
@@ -145,10 +165,10 @@ struct StationInformationSheet: View {
 
     var body: some View {
         NavigationStack {
-            StationInformationBrowser(url: destination.url)
+            StationInformationBrowser(destination: destination)
                 .ignoresSafeArea(edges: .bottom)
                 .navigationTitle("\(destination.stationName) Station")
-                .navigationBarTitleDisplayMode(.inline)
+                .modifier(PATCOBrandedTabSurface())
                 .toolbar {
                     ToolbarItemGroup(placement: .topBarTrailing) {
                         Button {
@@ -156,17 +176,15 @@ struct StationInformationSheet: View {
                         } label: {
                             Image(systemName: "safari")
                         }
+                        .buttonStyle(PATCOToolbarButtonStyle())
                         .accessibilityLabel("Open in Safari")
 
-                        Button {
-                            dismiss()
-                        } label: {
-                            Image(systemName: "xmark")
-                        }
-                        .accessibilityLabel("Close station information")
-                    }
+                        PATCOCloseButton(label: "Close station information") { dismiss() }
+                    }.patcoFlatToolbar()
                 }
         }
+        .environment(\.colorScheme, .light)
+        .presentationBackground(Color.patcoWine)
         .interactiveDismissDisabled()
         .presentationDragIndicator(.hidden)
     }

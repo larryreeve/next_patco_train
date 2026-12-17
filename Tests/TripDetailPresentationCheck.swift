@@ -6,15 +6,28 @@ import Foundation
 import CoreLocation
 
 struct TripDetailPresentationCheck {
+    // Exercise a weekday inside the actual feed rather than a historical service date.
+    static func weekday(in feed: PATCOFeed) throws -> Date {
+        let calendar = PATCOClock.calendar
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        formatter.dateFormat = "yyyyMMdd"
+        let start = try XCTUnwrap(formatter.date(from: feed.feed["feed_start_date"] ?? ""))
+        return try XCTUnwrap(calendar.nextDate(after: start, matching: DateComponents(hour: 0, weekday: 4),
+                                               matchingPolicy: .nextTime))
+    }
+
     static func run() throws {
         let feed = try JSONDecoder().decode(PATCOFeed.self, from: Data(contentsOf:
             URL(fileURLWithPath: "NextPATCOTrain/Resources/patco_schedule.json")))
         let store = PATCOScheduleStore(feed: feed)
-        let day = PATCOClock.calendar.date(from: DateComponents(year: 2026, month: 11, day: 25, hour: 8))!
+        let serviceDay = try weekday(in: feed)
+        let day = try XCTUnwrap(PATCOClock.calendar.date(byAdding: .hour, value: 8, to: serviceDay))
         let ashland = store.stations.first { $0.name == "Ashland" }!
         let locust = store.stations.first { $0.name == "15/16th and Locust" }!
-        let earlyMorning = PATCOClock.calendar.date(from:
-            DateComponents(year: 2026, month: 11, day: 25, hour: 2, minute: 33))!
+        let earlyMorning = try XCTUnwrap(PATCOClock.calendar.date(bySettingHour: 2, minute: 33, second: 0, of: serviceDay))
         let earlyDepartures = store.departures(from: ashland, to: locust, after: earlyMorning, limit: nil)
         let earlyTrain = try XCTUnwrap(earlyDepartures.first {
             PATCOClock.calendar.component(.hour, from: $0.departureDate) == 4
@@ -27,7 +40,8 @@ struct TripDetailPresentationCheck {
         let previousDay = PATCOClock.calendar.date(byAdding: .day, value: -1, to: earlyMorning)!
         let followingDay = PATCOClock.calendar.date(byAdding: .day, value: 1, to: earlyMorning)!
         XCTAssertEqual(earlyPresentation.departureDayText(at: previousDay), "Tomorrow")
-        XCTAssertEqual(earlyPresentation.departureDayText(at: followingDay), "Nov 25")
+        XCTAssertEqual(earlyPresentation.departureDayText(at: followingDay),
+                       PATCOClock.formattedTime(serviceDay, format: "MMM d", timeZone: PATCOClock.calendar.timeZone))
         XCTAssertTrue(earlyPresentation.canTrack(at: earlyMorning))
         XCTAssertTrue(earlyPresentation.canTrack(at: earlyTrain.departureDate))
         let expiration = ScheduledTripExpiration.deadline(arrivalDate: earlyTrain.arrivalDate)
@@ -42,6 +56,8 @@ struct TripDetailPresentationCheck {
             arrivalAtStationDate: earlyMorning.addingTimeInterval(23 * 60), leaveByDate: leaveBy)
         if case .available(let advice) = earlyPresentation.travelAdvice(at: earlyMorning, catchStatus: status) {
             XCTAssertEqual(advice.travelMinutes, 23)
+            XCTAssertEqual(advice.stationArrivalTargetText(for: earlyTrain),
+                "Arrive by \(PATCOClock.timeText(earlyTrain.departureDate.addingTimeInterval(-3 * 60))) to allow 3 minutes before the \(PATCOClock.timeText(earlyTrain.departureDate)) train.")
             XCTAssertEqual(advice.departureDeadlineTimes(for: earlyTrain)?.leaveBy, PATCOClock.timeText(leaveBy))
             XCTAssertEqual(advice.departureDeadlineTimes(for: earlyTrain)?.stationBy,
                            PATCOClock.timeText(earlyTrain.departureDate.addingTimeInterval(-3 * 60)))
@@ -54,7 +70,7 @@ struct TripDetailPresentationCheck {
             }
         }
         for (origin, destination) in [(ashland, locust), (locust, ashland)] {
-            let departure = store.departures(from: origin, to: destination, after: day, limit: 1).first!
+            let departure = try XCTUnwrap(store.departures(from: origin, to: destination, after: day, limit: 1).first)
             let stops = departure.trip.stopTimes
                 .filter { $0.sequence >= departure.originTime.sequence && $0.sequence <= departure.destinationTime.sequence }
                 .sorted { $0.sequence < $1.sequence }
@@ -68,6 +84,27 @@ struct TripDetailPresentationCheck {
                 .init(departure: departure, stops: stops, session: selected, tripKey: key, progress: progress)
             }
             let before = departure.departureDate.addingTimeInterval(-60)
+            XCTAssertFalse(snapshot().isWaitingForDeparture(at: before))
+            XCTAssertTrue(snapshot().isWaitingForDeparture(at: departure.departureDate))
+            progress.detectedStationIds = [origin.id]
+            XCTAssertTrue(snapshot().isWaitingForDeparture(at: departure.departureDate),
+                          "Being at the boarding station is not evidence of departure")
+            progress = TripLocationProgress()
+            var bluetooth = snapshot()
+            let priorStop = stops[1]
+            let currentStop = stops[2]
+            bluetooth.bluetoothDetectedStations = [currentStop.station.name]
+            bluetooth.bluetoothArrivalDates = [currentStop.station.name: departure.departureDate]
+            XCTAssertTrue(bluetooth.isUnderway(at: departure.departureDate))
+            XCTAssertFalse(bluetooth.displayedPassedStationIds(at: departure.departureDate).contains(priorStop.station.id))
+            XCTAssertFalse(bluetooth.displayedPassedStationIds(at: departure.departureDate).contains(currentStop.station.id))
+            XCTAssertEqual(bluetooth.nextStop(at: departure.departureDate)?.id, stops[3].id)
+            XCTAssertEqual(bluetooth.nextStopSummaryLabel(at: departure.departureDate), "Next expected stop")
+            XCTAssertNil(bluetooth.bluetoothPassageText(for: priorStop))
+            XCTAssertEqual(bluetooth.stopCountTitle(at: departure.departureDate), "Stops")
+            XCTAssertEqual(bluetooth.bluetoothPassageText(for: currentStop),
+                "Near station at \(PATCOClock.timeText(departure.departureDate))")
+            XCTAssertNil(snapshot(session: nil).bluetoothPassageText(for: priorStop))
             let proposedEstimate = TripLocationProgress.ArrivalEstimate(
                 date: departure.arrivalDate.addingTimeInterval(180), basis: "Test", observedAt: before)
             XCTAssertTrue(snapshot().hasTripProgress)
@@ -78,6 +115,9 @@ struct TripDetailPresentationCheck {
             ahead.positionAt = departure.departureDate
             let aheadPresentation = TripDetailPresentation(departure: departure, stops: stops,
                 session: session, tripKey: "trip", progress: ahead)
+            XCTAssertEqual(aheadPresentation.displayedPassedStationIds(at: departure.departureDate),
+                           Set(stops.dropLast().map { $0.station.id }))
+            XCTAssertEqual(aheadPresentation.stopCountTitle(at: departure.departureDate), "1 stop remaining")
             XCTAssertTrue(aheadPresentation.hasDepartureMismatch(at: departure.departureDate),
                           "Passed stops belonging to a much later train must warn in both directions")
             XCTAssertNil(snapshot().stationListLocationStatus(at: before))
@@ -98,6 +138,8 @@ struct TripDetailPresentationCheck {
             progress.observe(fix, stations: stops.map(\.station), geometry: nil,
                 departure: departure.departureDate, arrival: departure.arrivalDate, now: observed)
             let active = snapshot()
+            XCTAssertTrue(active.isUnderway(at: observed))
+            XCTAssertFalse(active.isWaitingForDeparture(at: observed))
             XCTAssertNil(active.stationListLocationStatus(at: observed))
             XCTAssertTrue(active.detectedStationIds.contains(anchor.station.id))
             XCTAssertTrue(active.nextStop(at: observed)?.id == stops[2].id)
@@ -116,7 +158,8 @@ struct TripDetailPresentationCheck {
                 departure: departure.departureDate, arrival: departure.arrivalDate, now: delayedAt)
             let mismatch = TripDetailPresentation(departure: departure, stops: stops, session: session,
                 tripKey: "trip", progress: delayedProgress)
-            XCTAssertTrue(mismatch.hasDepartureMismatch(at: delayedAt))
+            XCTAssertFalse(mismatch.hasDepartureMismatch(at: delayedAt),
+                           "A delayed train should not trigger the different-train warning")
             XCTAssertTrue(active.estimatedArrivalText(for: stops.last!, estimate: estimate, at: observed)
                 == "Est. arrival \(PATCOClock.timeText(estimate.date, relativeTo: departure.departureDate))")
             XCTAssertTrue(active.timeText(for: anchor, isFinalStop: false) == PATCOClock.timeText(

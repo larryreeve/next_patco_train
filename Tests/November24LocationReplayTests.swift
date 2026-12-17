@@ -3,6 +3,96 @@ import Foundation
 import XCTest
 @testable import PATCOLogic
 
+final class SafetyFixContinuityTests: XCTestCase {
+    private let start = Date(timeIntervalSince1970: 1_800_000_000)
+    func testConflictingStationAndDirectionRequireDistinctFixes() {
+        var display = SafetyLocationDisplay()
+        func input(_ text: String, _ second: Double) -> String? {
+            display.observe(.init(text: text, timestamp: start.addingTimeInterval(second)))
+        }
+        XCTAssertEqual(input("Eastbound", 0), "Eastbound")
+        XCTAssertNil(input("Westbound", 1))
+        XCTAssertNil(input("Westbound", 1))
+        XCTAssertNil(input("Eastbound", 2))
+        XCTAssertEqual(input("Eastbound", 2.5), "Eastbound")
+        XCTAssertNil(input("At Franklin Square", 3))
+        XCTAssertNil(display.observe(nil))
+        XCTAssertNil(input("At Franklin Square", 4))
+        XCTAssertEqual(input("At Franklin Square", 5), "At Franklin Square")
+        XCTAssertNil(input("Eastbound", 2))
+    }
+
+    func testBriefDropoutsDoNotFlashThePreviousEstimate() {
+        var display = SafetyLocationDisplay()
+        func fix(_ second: Double) -> String? {
+            display.observe(.init(text: "Eastbound", timestamp: start.addingTimeInterval(second)))
+        }
+        XCTAssertEqual(fix(0), "Eastbound")
+        XCTAssertNil(display.observe(nil))
+        XCTAssertNil(fix(0))
+        XCTAssertNil(fix(1))
+        XCTAssertNil(fix(1))
+        XCTAssertNil(display.observe(nil))
+        XCTAssertNil(fix(2))
+        XCTAssertEqual(fix(3), "Eastbound")
+        XCTAssertEqual(fix(3), "Eastbound")
+    }
+
+    func testRepeatedTunnelLossAndRecovery() {
+        var display = SafetyLocationDisplay()
+        var history = SafetyFixContinuity()
+        for second in [0.0, 20, 40] {
+            let good = fix(second)
+            history.observe(good)
+            XCTAssertNotNil(display.observe(.init(text: "Eastbound", timestamp: good.timestamp)))
+            let poor = fix(second + 1, accuracy: 100)
+            history.observe(poor)
+            XCTAssertNotNil(history.fallback(after: poor, at: good.timestamp.addingTimeInterval(5)))
+            XCTAssertNil(history.fallback(after: poor, at: good.timestamp.addingTimeInterval(6)))
+            XCTAssertNil(display.observe(nil))
+        }
+    }
+
+    private func fix(_ seconds: Double, speed: Double = 12, course: Double = 90,
+                     accuracy: Double = 5, latitude: Double = 39.95) -> CLLocation {
+        CLLocation(coordinate: .init(latitude: latitude, longitude: -75.15),
+                   altitude: 0, horizontalAccuracy: accuracy, verticalAccuracy: 1,
+                   course: course, courseAccuracy: course < 0 ? -1 : 3,
+                   speed: speed, speedAccuracy: speed < 0 ? -1 : 0.2,
+                   timestamp: start.addingTimeInterval(seconds))
+    }
+
+    func testDropoutsNeverRenewAnchor() {
+        var history = SafetyFixContinuity()
+        history.observe(fix(0))
+        history.observe(fix(1, accuracy: 100))
+        let latest = fix(4, speed: -1, course: -1)
+        history.observe(latest)
+        XCTAssertEqual(history.fallback(after: latest, at: latest.timestamp)?.timestamp, start)
+        XCTAssertNil(history.fallback(after: latest, at: start.addingTimeInterval(5.1)))
+    }
+
+    func testContradictionsDiscardAnchor() {
+        for reading in [fix(1, speed: 0, accuracy: 80), fix(1, speed: -1, course: 270),
+                        fix(1, speed: -1, latitude: 40)] {
+            var history = SafetyFixContinuity()
+            history.observe(fix(0))
+            history.observe(reading)
+            XCTAssertNil(history.anchor)
+        }
+    }
+
+    func testStationaryDropoutAndRecovery() {
+        var history = SafetyFixContinuity()
+        history.observe(fix(0, speed: 0, course: -1))
+        let missing = fix(1, speed: -1, course: -1)
+        history.observe(missing)
+        XCTAssertNotNil(history.fallback(after: missing, at: missing.timestamp))
+        history.observe(fix(2))
+        XCTAssertEqual(history.anchor?.timestamp, start.addingTimeInterval(2))
+    }
+}
+
 /// Distance-constrained scenarios, not an exact GPS replay: the exported logs
 /// omit coordinates, bearings, some distances, and the selected train schedule.
 final class November24LocationReplayTests: XCTestCase {

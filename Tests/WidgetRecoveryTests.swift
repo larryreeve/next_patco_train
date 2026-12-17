@@ -69,14 +69,25 @@ final class WidgetRecoveryTests: XCTestCase {
 
     func testProvidersUseRecoveryBeforeOptionalExternalWork() throws {
         let home = try String(contentsOfFile: "NextPATCOTrainWidget/WidgetTimelineProvider.swift", encoding: .utf8)
-        XCTAssertTrue(home.contains("let location = attempt.useCachedData || actionTrip != nil"))
-        XCTAssertTrue(home.contains("else if attempt.useCachedData || actionInProgress {\n            SharedSpecialScheduleCache.schedules"))
-        XCTAssertTrue(home.contains("if actionTrip == nil && !attempt.useCachedData && !actionInProgress {"))
+        XCTAssertTrue(home.contains("WidgetPreparationPolicy.work(recovering: attempt.useCachedData"))
+        XCTAssertTrue(home.contains("guard manualCheck != nil || regular else { return }"))
+        XCTAssertTrue(home.contains("manualCheck: manualCheck, regular: work.checksSchedule"))
+        XCTAssertTrue(home.contains("travelStore.applySpecialSchedules(actionTrip?.specialSchedules ?? SharedSpecialScheduleCache.schedules("))
+        XCTAssertTrue(home.contains("location = cachedLocation"))
+        XCTAssertTrue(home.contains("if !scheduleOnly, renew || work != .local, lastCompletion == WidgetRefreshState.actionCompletedAt,"))
+        XCTAssertTrue(home.contains("WidgetActionProgress.current() == nil {\n            health?.checkpoint(\"Travel estimate\")"))
         XCTAssertTrue(home.contains("defer { recovery.complete(attempt) }"))
-        XCTAssertEqual(home.components(separatedBy: "recoveryRefresh: attempt.useCachedData").count, 3)
+        XCTAssertTrue(home.contains("recoveryRefresh: work != .regular"))
+        XCTAssertTrue(home.contains("mapsRetryDate: retryDate, diagnosticRunID: diagnosticRunID, recoveryRefresh: true"))
+        for active in [true, false] {
+            let plan = WidgetPreparationPolicy.work(recovering: true, actionInProgress: active,
+                recent: nil, location: nil, request: nil, pendingMode: true, now: Date())
+            XCTAssertEqual(plan, .local)
+            XCTAssertFalse(plan.checksSchedule)
+        }
         let lock = try String(contentsOfFile: "NextPATCOTrainWidget/LockScreenWidget.swift", encoding: .utf8)
         let branch = try XCTUnwrap(lock.range(of: "if attempt.useCachedData {"))
-        let network = try XCTUnwrap(lock.range(of: "await NextPATCOTrainWidgetProvider().specialSchedulesForDepartureWindow"))
+        let network = try XCTUnwrap(lock.range(of: "await WidgetScheduleTransfers.shared.submit()"))
         XCTAssertLessThan(branch.lowerBound, network.lowerBound)
     }
 }

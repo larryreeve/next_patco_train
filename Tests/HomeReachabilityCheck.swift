@@ -12,7 +12,7 @@ struct HomeReachabilityCheck {
         let store = PATCOScheduleStore(feed: feed)
         let origin = store.stations.first { $0.name == "Ashland" }!
         let destination = store.stations.first { $0.name == "15/16th and Locust" }!
-        let now = try XCTUnwrap(PATCOClock.calendar.date(from: DateComponents(year: 2026, month: 11, day: 25, hour: 8)))
+        let now = try XCTUnwrap(PATCOClock.calendar.date(byAdding: .day, value: -7, to: XCTUnwrap(feed.serviceEndDate)))
         let base = try XCTUnwrap(store.departures(from: origin, to: destination, after: now, limit: 1).first)
         func departure(after seconds: Double) -> Departure {
             Departure(trip: base.trip, origin: origin, destination: destination,
@@ -56,16 +56,16 @@ struct HomeReachabilityCheck {
         let localEstimate = TravelTimeEstimate(originId: origin.id, sourceLocation: locationSnapshot.location,
             minutes: 10, fetchedAt: now.addingTimeInterval(-10))
         let publishing = duringPublication(estimate: localEstimate)
-        XCTAssertTrue(publishing.reachabilityGuidance(at: now)?.title.hasPrefix("Arrive at") == true)
+        XCTAssertTrue(publishing.reachabilityGuidance(at: now)?.title.hasPrefix("At ") == true)
         XCTAssertNotNil(publishing.listCatchStatus(for: departures[1], at: now))
         XCTAssertEqual(publishing.guidanceTrip(at: now)?.guidance?.estimateFetchedAt, localEstimate.fetchedAt)
-        XCTAssertEqual(duringPublication(estimate: nil).reachabilityGuidance(at: now)?.title, "Calculating driving time…")
+        XCTAssertEqual(duringPublication(estimate: nil).reachabilityGuidance(at: now)?.title, "Updating drive time…")
         for invalid in [
             TravelTimeEstimate(originId: destination.id, sourceLocation: locationSnapshot.location, minutes: 10, fetchedAt: now),
             TravelTimeEstimate(originId: origin.id, sourceLocation: locationSnapshot.location, minutes: 10, fetchedAt: now.addingTimeInterval(-301)),
             TravelTimeEstimate(originId: origin.id, sourceLocation: destination.location, minutes: 10, fetchedAt: now)
         ] {
-            XCTAssertEqual(duringPublication(estimate: invalid).reachabilityGuidance(at: now)?.title, "Calculating driving time…")
+            XCTAssertEqual(duringPublication(estimate: invalid).reachabilityGuidance(at: now)?.title, "Updating drive time…")
             XCTAssertNil(duringPublication(estimate: invalid).listCatchStatus(for: departures[1], at: now))
         }
         XCTAssertNil(duringPublication(estimate: localEstimate, allowed: false).listCatchStatus(for: departures[1], at: now))
@@ -78,23 +78,24 @@ struct HomeReachabilityCheck {
             let later = departure(after: seconds)
             let earlyMorning = presentation(displayedDepartures: [later])
             XCTAssertNotNil(earlyMorning.currentReachabilityMode(at: now))
-            XCTAssertTrue(earlyMorning.reachabilityGuidance(at: now)?.title.hasPrefix("Arrive at") == true)
+            let title = earlyMorning.reachabilityGuidance(at: now)?.title
+            XCTAssertTrue(title?.hasPrefix("At \(origin.name) at ") == true)
+            XCTAssertTrue(title?.hasSuffix(" if you leave now") == true)
             XCTAssertNotNil(earlyMorning.listCatchStatus(for: later, at: now)?.leaveByText)
             XCTAssertNil(presentation(today: false, displayedDepartures: [later]).listCatchStatus(for: later, at: now))
             XCTAssertNil(presentation(allowed: false, displayedDepartures: [later]).listCatchStatus(for: later, at: now))
             XCTAssertNil(presentation(age: 181, displayedDepartures: [later]).listCatchStatus(for: later, at: now))
         }
         XCTAssertTrue(current.catchStatus(for: departures[2], at: now) != nil)
-        XCTAssertTrue(current.hasReliableDepartureEstimate(at: now))
         XCTAssertTrue(presentation(today: false).visibleDepartures(at: now).count == 3)
         XCTAssertTrue(presentation(today: false).catchStatus(for: departures[1], at: now) == nil)
         XCTAssertTrue(presentation(allowed: false).catchStatus(for: departures[1], at: now) == nil)
         XCTAssertTrue(presentation(age: 181).usableReachabilityLocation(at: now) == nil)
         XCTAssertEqual(presentation(age: 181).reachabilityUnavailableMessage(at: now),
-                       "Location unavailable. Your arrival time can't be estimated.")
+                       "Time to station unavailable")
         XCTAssertNil(current.reachabilityUnavailableMessage(at: now))
         XCTAssertNil(presentation(today: false).reachabilityUnavailableMessage(at: now))
-        XCTAssertTrue(presentation(allowed: false).reachabilityUnavailableMessage(at: now)?.contains("Enable Location Services") == true)
+        XCTAssertEqual(presentation(allowed: false).reachabilityUnavailableMessage(at: now), "Time to station unavailable")
         func withoutGuidance(location: CLLocation?) -> HomeReachabilityPresentation {
             .init(isViewingToday: true, departures: departures, sharedTrip: presentation(age: 181).sharedTrip,
                   authorizationStatus: .authorizedAlways, reachabilityLocation: location,
@@ -104,10 +105,9 @@ struct HomeReachabilityCheck {
         let freshLocation = CLLocation(coordinate: origin.location.coordinate, altitude: 0,
                                        horizontalAccuracy: 5, verticalAccuracy: 5, timestamp: now)
         XCTAssertEqual(withoutGuidance(location: freshLocation).reachabilityUnavailableMessage(at: now),
-                       "Tap Refresh to see trains you can catch.")
+                       "Time to station unavailable")
         XCTAssertEqual(withoutGuidance(location: nil).reachabilityUnavailableMessage(at: now),
-                       "Location unavailable. Your arrival time can't be estimated.")
-        XCTAssertTrue(!presentation(age: 301).hasReliableDepartureEstimate(at: now))
+                       "Time to station unavailable")
         XCTAssertTrue(presentation(atStation: true).isAtDepartureStation(at: now))
         XCTAssertTrue(presentation(atStation: true).listCatchStatus(for: departures[1], at: now) == nil)
         XCTAssertTrue(presentation(age: 301, temporary: true).reachabilityGuidance(at: now)?.systemImage == "tram.fill")

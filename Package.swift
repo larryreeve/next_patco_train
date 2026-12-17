@@ -33,6 +33,7 @@ let package = Package(
                 "Info.plist",
                 "InformationViews.swift",
                 "LastTrainHomeView.swift",
+                "RoundTripPlannerView.swift",
                 "NextPATCOTrain.entitlements",
                 "NextPATCOTrainApp.swift",
                 "PATCOAppIntents.swift",
@@ -75,7 +76,8 @@ let package = Package(
             dependencies: ["PATCOLogic"],
             path: "Tests",
             exclude: ["UI", "Fixtures", "release", "RELEASE_TESTING.md", "README.md", "run-checks.sh", "run-ui-checks.sh",
-                      "Support/ProcessCheckMain.swift"]
+                      "Support/ProcessCheckMain.swift", "BluetoothSurveyCoverage.md",
+                      "WidgetRefreshDeadlineTests 2.swift", "ScheduleReliabilityTests 2.swift"]
         )
     ]
 )

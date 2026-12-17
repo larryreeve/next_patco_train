@@ -12,12 +12,17 @@ struct TripFareSummary: View {
                 Label("Bikes \(departure.trip.bikesAllowed ? "allowed" : "not allowed")", systemImage: "bicycle")
                 Divider().padding(.vertical, 4)
                 Text(
-                    "Station accessibility and live elevator status aren't available in the app. Check each station's information before traveling."
+                    "Elevator status isn't verified in the app. Check PATCO before traveling."
                 )
                 .font(.caption)
                 .foregroundStyle(Color.patcoCharcoal.opacity(0.7))
                 stationAccessibility(departure.origin, role: "Departure")
                 stationAccessibility(departure.destination, role: "Destination")
+                Link(destination: URL(string: "https://www.ridepatco.org/status/")!) {
+                    Label("Check PATCO elevator status", systemImage: "arrow.up.right.square")
+                        .frame(minHeight: 44, alignment: .leading)
+                }
+                .foregroundStyle(Color.patcoWine)
             }
             .font(.subheadline)
             .foregroundStyle(Color.patcoCharcoal)
@@ -41,7 +46,7 @@ struct TripFareSummary: View {
                 ["https", "http"].contains(url.scheme?.lowercased() ?? "")
             {
                 Button {
-                    onOpenStationInformation(StationInformationDestination(stationName: station.name, url: url))
+                    onOpenStationInformation(StationInformationDestination(station: station, url: url))
                 } label: {
                     stationInformationRow(station, role: role, canOpen: true)
                 }

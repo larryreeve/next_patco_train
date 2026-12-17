@@ -1,5 +1,6 @@
 import MapKit
 import SwiftUI
+import UIKit
 
 private struct PhoneLocationMarker: View {
     var showsLabel = true
@@ -59,7 +60,7 @@ struct NearbyStationsView: View {
                 let phone = PhoneLocationPresentation.current(locationProvider.currentLocation, now: now)
                 let ordered = PhoneLocationPresentation.orderedStations(stations, location: phone, now: now)
                 List {
-                    Section {
+                    PATCOBrandedSection {
                         stationMap(phone: phone, position: $camera)
                         .frame(height: 240)
                         .listRowInsets(EdgeInsets())
@@ -106,7 +107,7 @@ struct NearbyStationsView: View {
                             Text(message).font(.caption).foregroundStyle(.secondary)
                         }
                     }
-                    Section(phone == nil ? "All stations" : "Stations by distance") {
+                    PATCOBrandedSection(phone == nil ? "All stations" : "Stations by distance") {
                         ForEach(ordered) { station in
                             VStack(alignment: .leading, spacing: 4) {
                               HStack(spacing: 8) {
@@ -127,7 +128,7 @@ struct NearbyStationsView: View {
                                    ["https", "http"].contains(url.scheme?.lowercased() ?? "") {
                                     Button {
                                         selectedStationInformation = StationInformationDestination(
-                                            stationName: station.name, url: url)
+                                            station: station, url: url)
                                     } label: {
                                         Image(systemName: "chevron.right")
                                             .font(.footnote.weight(.semibold))
@@ -176,16 +177,17 @@ struct NearbyStationsView: View {
                         }
                     }
                 }
+                .scrollContentBackground(.hidden)
             }
             .navigationTitle("Stations & directions")
-            .navigationBarTitleDisplayMode(.inline)
+            .modifier(PATCOBrandedTabSurface())
             .sheet(item: $selectedStationInformation) { destination in
                 StationInformationSheet(destination: destination)
             }
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    PATCOCloseButton(label: "Close stations and directions") { dismiss() }
+                }.patcoFlatToolbar()
             }
             .fullScreenCover(isPresented: $showsFullScreenMap) {
                 NavigationStack {
@@ -194,35 +196,35 @@ struct NearbyStationsView: View {
                             .accessibilityIdentifier("stations.fullScreenMap")
                     }
                     .navigationTitle("Stations")
-                    .navigationBarTitleDisplayMode(.inline)
+                    .modifier(PATCOBrandedTabSurface())
                     .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button { showsFullScreenMap = false } label: {
-                                Image(systemName: "xmark")
-                            }
-                            .accessibilityLabel("Close full-screen map")
+                        ToolbarItem(placement: .topBarTrailing) {
+                            PATCOCloseButton(label: "Close full-screen map") { showsFullScreenMap = false }
                             .accessibilityIdentifier("stations.closeFullScreenMap")
-                        }
+                        }.patcoFlatToolbar()
                         ToolbarItemGroup(placement: .bottomBar) {
                             Button { recenterPhone(position: $fullScreenCamera) } label: {
                                 Image(systemName: "location")
                             }
                             .accessibilityLabel(locationProvider.authorizationStatus == .denied
                                 ? "Open location settings" : "Recenter on your location")
+                            .buttonStyle(PATCOToolbarButtonStyle())
                             .accessibilityIdentifier("stations.fullScreenRecenter")
                             Spacer()
                             Button { fitAllStations() } label: {
                                 Image(systemName: "viewfinder")
                             }
+                            .buttonStyle(PATCOToolbarButtonStyle())
                             .accessibilityLabel("Show all stations")
                             .help("Show all stations")
-                        }
+                        }.patcoFlatToolbar()
                     }
                 }
             }
         }
         .tint(Color.patcoWine)
         .environment(\.colorScheme, .light)
+        .presentationBackground(Color.patcoWine)
         .onChange(of: locationProvider.currentLocation?.timestamp) { _, _ in
             if pendingPhoneRecenter {
                 centerOnPhone(position: showsFullScreenMap ? $fullScreenCamera : $camera)
@@ -298,12 +300,37 @@ struct NearbyStationsView: View {
     }
 }
 
+extension EnvironmentValues {
+    @Entry var isExpandedTripMap = false
+}
+
+struct TripSpeedMapStyle: ViewModifier {
+    @Environment(\.isExpandedTripMap) private var expanded
+
+    func body(content: Content) -> some View {
+        if expanded {
+            content
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+        } else {
+            content
+        }
+    }
+}
+
 struct TripRouteMap<Speed: View>: View {
     let presentation: TripDetailPresentation
     let location: CLLocation?
     let bluetoothDetectedStations: Set<String>
     let speed: Speed
     @State private var cameraPosition: MapCameraPosition
+    @State private var expandedCameraPosition: MapCameraPosition
+    @State private var showsExpandedMap = false
+    @State private var selectedStopID: String?
+    @State private var inlineStationPoints: [String: CGPoint] = [:]
+    @State private var expandedStationPoints: [String: CGPoint] = [:]
+    @State private var fitsEntireRoute = false
     private var departure: Departure { presentation.departure }
     private var stops: [TripDetailStop] { presentation.stops }
 
@@ -313,7 +340,9 @@ struct TripRouteMap<Speed: View>: View {
         self.location = location
         self.bluetoothDetectedStations = bluetoothDetectedStations
         self.speed = speed()
-        _cameraPosition = State(initialValue: .region(Self.region(for: presentation.stops.map(\.station.coordinate))))
+        let routePosition = MapCameraPosition.region(Self.region(for: presentation.stops.map(\.station.coordinate)))
+        _cameraPosition = State(initialValue: routePosition)
+        _expandedCameraPosition = State(initialValue: routePosition)
     }
 
     var body: some View {
@@ -323,6 +352,13 @@ struct TripRouteMap<Speed: View>: View {
                     .font(.headline.weight(.bold))
                     .foregroundStyle(Color.patcoSurfaceText)
                 Spacer()
+                Button(action: expandRouteMap) {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .frame(width: 44, height: 44)
+                }
+                .tint(Color.patcoWine)
+                .accessibilityLabel("Expand route map")
+                .accessibilityIdentifier("trip.map.expand")
                 if isTrackingMap {
                     Button {
                         recenterMap()
@@ -338,8 +374,84 @@ struct TripRouteMap<Speed: View>: View {
                 }
             }
 
+            routeMap(expandsOnTap: true)
+                .frame(height: 200)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                LiveTimeline(interval: 5) { now in
+                    if !isTrackingMap, PhoneLocationPresentation.current(location, now: now) != nil {
+                        Button {
+                            recenterMap()
+                        } label: {
+                            Label("Recenter map", systemImage: "location.circle.fill")
+                                .font(.caption)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.blue)
+                        .accessibilityIdentifier("trip.map.yourLocation")
+                        .accessibilityHint("Shows the route and your location")
+                        .help("Show route and your location")
+                    }
+                }
+                Spacer(minLength: 12)
+                speed
+                    .multilineTextAlignment(.trailing)
+            }
+        }
+        .sheet(isPresented: $showsExpandedMap) {
+            NavigationStack {
+                routeMap(expandsOnTap: false)
+                    .overlay(alignment: .topTrailing) {
+                        speed
+                            .environment(\.isExpandedTripMap, true)
+                            .padding(12)
+                            .allowsHitTesting(false)
+                    }
+                    .navigationTitle("Route map")
+                    .modifier(PATCOBrandedTabSurface())
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button {
+                                fitsEntireRoute = true
+                                selectedStopID = nil
+                                let coordinates = stops.map(\.station.coordinate)
+                                withAnimation(.easeInOut(duration: 0.25)) {
+                                    expandedCameraPosition = .region(Self.region(for: coordinates))
+                                }
+                            } label: {
+                                Label("Fit route", systemImage: "viewfinder")
+                            }
+                            .buttonStyle(PATCOToolbarButtonStyle())
+                        }.patcoFlatToolbar()
+                        ToolbarItem(placement: .topBarTrailing) {
+                            PATCOCloseButton(label: "Close route map") { showsExpandedMap = false }
+                        }.patcoFlatToolbar()
+                        if isTrackingMap {
+                            ToolbarItem(placement: .topBarLeading) {
+                                Button(action: recenterMap) {
+                                    Label("Follow trip progress", systemImage: expandedCameraPosition.positionedByUser ? "location" : "location.fill")
+                                }
+                                .buttonStyle(PATCOToolbarButtonStyle())
+                            }.patcoFlatToolbar()
+                        }
+                    }
+            }
+            .tint(Color.patcoWine)
+            .presentationBackground(Color.patcoWine)
+            .presentationDetents([.large])
+        }
+    }
+
+    private func routeMap(expandsOnTap: Bool) -> some View {
+        GeometryReader { viewport in
+          MapReader { proxy in
             LiveTimeline(interval: 5) { now in
-                Map(position: $cameraPosition, interactionModes: [.pan, .zoom]) {
+                let labels = stationLabels(in: viewport.size, now: now,
+                    stationPoints: expandsOnTap ? inlineStationPoints : expandedStationPoints)
+                Map(position: expandsOnTap ? $cameraPosition : $expandedCameraPosition, interactionModes: [.pan, .zoom]) {
                     if let phone = PhoneLocationPresentation.current(location, now: now) {
                         MapCircle(center: phone.coordinate, radius: phone.horizontalAccuracy)
                             .foregroundStyle(Color.blue.opacity(0.12))
@@ -355,12 +467,12 @@ struct TripRouteMap<Speed: View>: View {
 
                     ForEach(Array(stops.enumerated()), id: \.element.id) { index, stop in
                         Annotation(
-                            isTrackingMap && trackingStationIndices.contains(index)
-                                ? stop.station.name
-                                : index == 0 ? "Start" : index == stops.count - 1 ? "Destination" : "",
+                            stop.station.name,
                             coordinate: stop.station.coordinate,
                             anchor: index == 0 || index == stops.count - 1 ? .bottom : .center
                         ) {
+                          Button { focusStation(stop.station) } label: {
+                          Group {
                             if index == 0 {
                                 Image(systemName: "circle.fill")
                                     .font(.caption2.weight(.bold))
@@ -382,27 +494,37 @@ struct TripRouteMap<Speed: View>: View {
                                     .fill(
                                         bluetoothDetectedStations.contains(stop.station.name) ? Color.teal : presentation.detectedStationIds.contains(stop.station.id)
                                             ? Color.patcoWine
-                                            : presentation.completedStationIds.contains(stop.station.id)
+                                            : presentation.displayedPassedStationIds(at: now).contains(stop.station.id)
                                                 ? Color.patcoWine.opacity(0.25) : Color.white
                                     )
-                                    .frame(width: isTrackingMap ? 12 : 7, height: isTrackingMap ? 12 : 7)
+                                    .frame(width: 13, height: 13)
                                     .overlay(
                                         Circle().stroke(
                                             Color.patcoWine,
                                             style: StrokeStyle(
-                                                lineWidth: 1.5,
-                                                dash: presentation.completedStationIds.contains(stop.station.id)
+                                                lineWidth: 2,
+                                                dash: presentation.displayedPassedStationIds(at: now).contains(stop.station.id)
                                                     && !presentation.detectedStationIds.contains(stop.station.id)
                                                     ? [2, 2] : []))
                                     )
                                     .accessibilityLabel(
-                                        "\(stop.station.name), \(bluetoothDetectedStations.contains(stop.station.name) ? "Bluetooth detected; arrival not confirmed" : presentation.detectedStationIds.contains(stop.station.id) ? "detected" : presentation.completedStationIds.contains(stop.station.id) ? "passed, inferred from route position" : "not detected")"
+                                        "\(stop.station.name), \(bluetoothDetectedStations.contains(stop.station.name) ? "Bluetooth detected; arrival not confirmed" : presentation.detectedStationIds.contains(stop.station.id) ? "detected" : "not detected")"
                                     )
                             }
+                          }
+                          }
+                          .buttonStyle(.plain)
+                          .accessibilityIdentifier("trip.map.station.\(stop.station.id)")
+                          .overlay {
+                              if let label = labels[stop.station.id] {
+                                  attachedStationLabel(label, endpoint: index == 0 || index == stops.count - 1)
+                              }
+                          }
                         }
+                        .annotationTitles(.hidden)
                     }
                     if presentation.hasTripProgress, presentation.session?.isActive(at: now) == true,
-                        let position = presentation.displayedMapPosition(at: now)
+                        let position = freshTrainPosition(at: now)
                     {
                         Annotation("Trip progress · \(position.title)", coordinate: position.coordinate, anchor: .bottom) {
                             VStack(spacing: 0) {
@@ -410,48 +532,134 @@ struct TripRouteMap<Speed: View>: View {
                                     .font(.callout.weight(.bold))
                                     .foregroundStyle(.white)
                                     .frame(width: 34, height: 34)
-                                    .background(position.isFreshGPS ? Color.patcoWine : Color.gray, in: Circle())
+                                    .background(Color.patcoWine, in: Circle())
                                     .overlay(Circle().stroke(.white, lineWidth: 2))
                                 Rectangle()
-                                    .fill(position.isFreshGPS ? Color.patcoWine : Color.gray)
+                                    .fill(Color.patcoWine)
                                     .frame(width: 2, height: 22)
                             }
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("Estimated train position")
+                            .accessibilityIdentifier("trip.map.trainPosition")
                         }
                         .annotationTitles(.hidden)
                     }
                 }
-                .frame(height: 200)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .onAppear { updateTrackingCamera() }
+                .mapStyle(.standard(pointsOfInterest: .excludingAll))
+                .onMapCameraChange(frequency: .continuous) { _ in
+                    guard expandsOnTap != showsExpandedMap else { return }
+                    let points = Dictionary(uniqueKeysWithValues: stops.compactMap { stop in
+                        proxy.convert(stop.station.coordinate, to: .local).map { (stop.station.id, $0) }
+                    })
+                    if expandsOnTap { inlineStationPoints = points }
+                    else { expandedStationPoints = points }
+                }
+                .onTapGesture(coordinateSpace: .local) { point in
+                    let nearest = stops.enumerated().compactMap { index, stop -> (String, CGFloat)? in
+                        guard let projected = proxy.convert(stop.station.coordinate, to: .local) else { return nil }
+                        // Only the 20-point endpoint markers are anchored at their bottom edge.
+                        let centerY = projected.y - (index == 0 || index == stops.count - 1 ? 10 : 0)
+                        return (stop.station.id, hypot(projected.x - point.x, centerY - point.y))
+                    }.min { $0.1 < $1.1 }
+                    if let nearest, nearest.1 <= 24,
+                       let stop = stops.first(where: { $0.station.id == nearest.0 }) {
+                        focusStation(stop.station)
+                    } else if expandsOnTap {
+                        expandRouteMap()
+                    }
+                }
+                .onAppear { if expandsOnTap { updateTrackingCamera() } }
                 .onChange(of: presentation.progress) { _, _ in updateTrackingCamera() }
+                .onChange(of: presentation.bluetoothArrivalDates) { _, _ in updateTrackingCamera() }
                 .onChange(of: presentation.session) { _, _ in updateTrackingCamera() }
                 .onChange(of: location?.timestamp) { _, _ in
                     if !isTrackingMap { updateTrackingCamera() }
                 }
             }
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                LiveTimeline(interval: 5) { now in
-                    if PhoneLocationPresentation.current(location, now: now) != nil {
-                        Button {
-                            recenterMap()
-                        } label: {
-                            Label("Recenter map", systemImage: "location.circle.fill")
-                                .font(.caption)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(minHeight: 44, alignment: .leading)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.blue)
-                        .accessibilityIdentifier("trip.map.yourLocation")
-                        .accessibilityHint(isTrackingMap ? "Restores the trip progress view" : "Shows the route and your location")
-                        .help(isTrackingMap ? "Follow trip progress" : "Show route and your location")
-                    }
-                }
-                Spacer(minLength: 12)
-                speed
-                    .multilineTextAlignment(.trailing)
+          }
+        }
+    }
+
+    private struct StationLabel {
+        let name: String
+        let point: CGPoint
+        let frame: CGRect
+        let connector: CGPoint
+    }
+
+    private func attachedStationLabel(_ label: StationLabel, endpoint: Bool) -> some View {
+        GeometryReader { marker in
+            let anchor = CGPoint(x: marker.size.width / 2,
+                                 y: endpoint ? marker.size.height : marker.size.height / 2)
+            Path { path in
+                path.move(to: anchor)
+                path.addLine(to: CGPoint(x: anchor.x + label.connector.x - label.point.x,
+                                        y: anchor.y + label.connector.y - label.point.y))
             }
+            .stroke(Color.patcoWine.opacity(0.65), lineWidth: 1)
+            Text(label.name)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(Color.patcoWine)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 2)
+                .background(Color.patcoRow, in: RoundedRectangle(cornerRadius: 4))
+                .fixedSize()
+                .position(x: anchor.x + label.frame.midX - label.point.x,
+                          y: anchor.y + label.frame.midY - label.point.y)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func stationLabels(in size: CGSize, now: Date,
+                               stationPoints: [String: CGPoint]) -> [String: StationLabel] {
+        let bounds = CGRect(origin: .zero, size: size).insetBy(dx: 5, dy: 5)
+        let nextID = presentation.nextStop(at: now)?.station.id
+        let selected = stops.first { $0.station.id == selectedStopID }
+        let priorities = [selected, stops.first, stops.last, stops.first { $0.station.id == nextID }].compactMap { $0 }
+        let prioritized = priorities + stops
+        let markers = stationPoints.values.map { CGRect(x: $0.x - 10, y: $0.y - 20, width: 20, height: 28) }
+        var placed: [String: StationLabel] = [:]
+        var seen = Set<String>()
+        for stop in prioritized {
+            let id = stop.station.id
+            guard seen.insert(id).inserted, let point = stationPoints[id], bounds.contains(point) else { continue }
+            let name = stop.station.name
+            let width = ceil((name as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: 11, weight: .semibold)]).width) + 12
+            let height: CGFloat = 20
+            let offsets: [(CGFloat, CGFloat)] = [
+                (-width / 2, 9), (13, -10), (-width - 13, -10), (-width / 2, -42),
+                (12, 10), (-width - 12, 10)
+            ]
+            let isEndpoint = id == stops.first?.station.id || id == stops.last?.station.id
+            for (x, y) in offsets + (isEndpoint ? [(-width / 2, -66), (-width / 2, 34)] : []) {
+                let frame = CGRect(x: point.x + x, y: point.y + y, width: width, height: height)
+                guard bounds.contains(frame),
+                      !markers.contains(where: { $0.intersects(frame) }),
+                      !placed.values.contains(where: { $0.frame.insetBy(dx: -3, dy: -3).intersects(frame) }) else { continue }
+                let connector = CGPoint(x: min(max(point.x, frame.minX), frame.maxX),
+                                        y: min(max(point.y, frame.minY), frame.maxY))
+                placed[id] = StationLabel(name: name, point: point, frame: frame, connector: connector)
+                break
+            }
+        }
+        return placed
+    }
+
+    private var visibleCamera: Binding<MapCameraPosition> {
+        showsExpandedMap ? $expandedCameraPosition : $cameraPosition
+    }
+
+    private func expandRouteMap() {
+        expandedCameraPosition = .region(Self.region(for: stops.map(\.station.coordinate)))
+        showsExpandedMap = true
+    }
+
+    private func focusStation(_ station: Station) {
+        selectedStopID = station.id
+        fitsEntireRoute = true
+        withAnimation(.easeInOut(duration: 0.25)) {
+            visibleCamera.wrappedValue = .camera(MapCamera(centerCoordinate: station.coordinate, distance: 950))
         }
     }
 
@@ -459,32 +667,49 @@ struct TripRouteMap<Speed: View>: View {
         presentation.hasTripProgress && presentation.session?.isActive() == true
     }
 
+    private func freshTrainPosition(at now: Date) -> TripLocationProgress.MapPosition? {
+        guard let position = presentation.displayedMapPosition(at: now), position.isFreshGPS,
+              let observed = presentation.progress.positionAt,
+              !presentation.bluetoothArrivalDates.values.contains(where: { $0 > observed && $0 <= now })
+        else { return nil }
+        return position
+    }
+
     private var trackingStationIndices: [Int] {
-        TripMapFocus.stationIndices(
-            stations: stops.map(\.station), completedIds: presentation.completedStationIds,
-            position: presentation.displayedMapPosition()?.coordinate)
+        let now = Date()
+        let bluetoothStops = stops.filter {
+            guard let seen = presentation.bluetoothArrivalDates[$0.station.name] else { return false }
+            return seen >= departure.departureDate && seen <= now
+        }
+        return TripMapFocus.stationIndices(
+            stations: stops.map(\.station),
+            completedIds: presentation.completedStationIds.union(bluetoothStops.map(\.station.id)),
+            position: freshTrainPosition(at: now)?.coordinate)
     }
 
     private func recenterMap() {
+        selectedStopID = nil
+        fitsEntireRoute = false
         withAnimation(.easeInOut(duration: 0.25)) {
             updateTrackingCamera(force: true)
         }
     }
 
     private func updateTrackingCamera(force: Bool = false) {
-        guard force || !cameraPosition.positionedByUser else { return }
+        let camera = visibleCamera
+        guard force || (!fitsEntireRoute && !camera.wrappedValue.positionedByUser) else { return }
         guard isTrackingMap else {
             var coordinates = stops.map(\.station.coordinate)
             if let phone = PhoneLocationPresentation.current(location) { coordinates.append(phone.coordinate) }
-            cameraPosition = .region(Self.region(for: coordinates))
+            camera.wrappedValue = .region(Self.region(for: coordinates))
             return
         }
         var coordinates = trackingStationIndices.map { stops[$0].station.coordinate }
-        if let position = presentation.displayedMapPosition()
+        if let position = freshTrainPosition(at: Date())
         {
             coordinates.append(position.coordinate)
         }
-        cameraPosition = .region(Self.region(for: coordinates, tracking: true))
+        camera.wrappedValue = .region(Self.region(for: coordinates, tracking: true))
     }
 
     private var routeCoordinates: [CLLocationCoordinate2D] {

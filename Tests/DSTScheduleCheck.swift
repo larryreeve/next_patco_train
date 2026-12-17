@@ -99,7 +99,8 @@ struct DSTScheduleCheck {
             XCTAssertTrue(cachedWarnings[PATCOClock.calendar.startOfDay(for: date)] == overnightPDF.hasUnconfirmedTimes(on: date))
         }
         let widget = try SourceInspection.widget()
-        XCTAssertTrue(widget.contains("Clock change: check schedule PDF"))
+        XCTAssertTrue(widget.contains("entry.hasUnconfirmedTimes || entry.scheduleExpired"))
+        XCTAssertTrue(widget.contains("Link(\"Check train times\", destination: entry.schedulePDFURL"))
         XCTAssertTrue(widget.contains("timeZone: PATCOClock.calendar.timeZone) + PATCOClock.timeZoneSuffix(date)"))
         let detail = try String(contentsOfFile: "NextPATCOTrain/TripDetailPresentation.swift", encoding: .utf8)
         XCTAssertTrue(detail.contains("isSpecialSchedule: departure.isSpecialSchedule"))

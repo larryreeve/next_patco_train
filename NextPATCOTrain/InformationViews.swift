@@ -1,13 +1,160 @@
 import CoreLocation
 import Combine
 import MapKit
+import PDFKit
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 import WidgetKit
+
+struct PATCOTextAlerts: View {
+    @State private var showPDF = false
+    @State private var showSource = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("PATCO text alerts", systemImage: "message.fill")
+                .font(.subheadline.bold())
+                .accessibilityAddTraits(.isHeader)
+            Text("Get texts from PATCO about service disruptions and station outages.")
+                .foregroundStyle(Color.patcoSurfaceText.opacity(0.72))
+            DisclosureGroup("Sign up for text alerts") {
+                VStack(alignment: .leading, spacing: 10) {
+                    signup
+                    Link("Open Messages", destination: URL(string: "sms:888777")!)
+                        .buttonStyle(PATCOPrimaryButtonStyle())
+                }
+                .padding(.vertical, 8)
+                .foregroundStyle(Color.patcoSurfaceText)
+            }
+            Divider()
+            DisclosureGroup("Manage or unsubscribe") {
+                unsubscribe
+                    .foregroundStyle(Color.patcoSurfaceText)
+                    .padding(.vertical, 8)
+            }
+            Divider()
+            Button { showPDF = true } label: {
+                HStack {
+                    Text("PATCO alert instructions (PDF)")
+                    Spacer(minLength: 4)
+                    Image(systemName: "doc.text").accessibilityHidden(true)
+                }
+                .font(.callout)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .font(.callout)
+        .foregroundStyle(Color.patcoAccent)
+        .tint(Color.patcoAccent)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .patcoBrandedPanel()
+        .sheet(isPresented: $showPDF) {
+            NavigationStack {
+                AlertInstructionsPDF(content: guide)
+                    .navigationTitle("Text alerts")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            PATCOCloseButton(label: "Close alert instructions") { showPDF = false }
+                        }.patcoFlatToolbar()
+                    }
+                    .safeAreaInset(edge: .bottom) {
+                        Button("Visit PATCO website") { showSource = true }
+                            .buttonStyle(PATCOPrimaryButtonStyle())
+                            .padding()
+                    }
+                    .modifier(PATCOBrandedTabSurface())
+            }
+            .sheet(isPresented: $showSource) {
+                SafariView(url: URL(string: "https://ridepatco.org/schedules/enotification.asp")!)
+            }
+        }
+    }
+
+    @ViewBuilder private var signup: some View {
+        Text("Text each keyword separately to **888777**. Wait for a confirmation for each one.")
+        Text("Train delays of 10 minutes or more").bold()
+        keyword("PATCO", "Weekdays, 6:30 AM to 7 PM")
+        keyword("PATCONIGHT", "Weeknights, 7 PM to 6:30 AM")
+        keyword("PATCOWEEKEND", "Friday 7 PM to Monday 6:30 AM")
+        keyword("PATCOSTATION", "Parking, elevator and escalator alerts")
+        Text("Carrier messaging rates may apply.").font(.footnote)
+    }
+
+    private var unsubscribe: Text {
+        Text("Text **STOP** to **888777** to cancel all categories. To change your alerts, sign up again with just the keywords you want.")
+    }
+
+    private var guide: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("PATCO text alerts").font(.title.bold()).foregroundStyle(Color.patcoWine)
+            signup
+            Text("Manage or unsubscribe").font(.headline).foregroundStyle(Color.patcoWine)
+            unsubscribe
+        }
+        .padding(22)
+        .frame(width: 375, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .environment(\.colorScheme, .light)
+        .dynamicTypeSize(.large)
+    }
+
+    private func keyword(_ code: String, _ detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(code).bold().textSelection(.enabled)
+            Text(detail).font(.footnote)
+        }
+    }
+}
+
+private struct AlertInstructionsPDF<Content: View>: UIViewRepresentable {
+    let content: Content
+
+    func makeUIView(context: Context) -> PDFView {
+        let view = PDFView()
+        ImageRenderer(content: content).render { size, draw in
+            let data = UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: size)).pdfData { page in
+                page.beginPage()
+                page.cgContext.translateBy(x: 0, y: size.height)
+                page.cgContext.scaleBy(x: 1, y: -1)
+                draw(page.cgContext)
+            }
+            view.document = PDFDocument(data: data)
+        }
+        view.autoScales = true
+        return view
+    }
+
+    func updateUIView(_ view: PDFView, context: Context) {}
+}
+
+private enum ScheduleVersionText {
+    // Read only the packaged metadata, even when the active store uses a download.
+    private struct Header: Decodable {
+        let feed: [String: String]
+    }
+
+    static let bundled: String = {
+        guard let url = Bundle.main.url(forResource: "patco_schedule", withExtension: "json"),
+              let data = try? Data(contentsOf: url, options: .mappedIfSafe),
+              let header = try? JSONDecoder().decode(Header.self, from: data) else {
+            return "Unavailable"
+        }
+        return formatted(header.feed["feed_version"])
+    }()
+
+    static func formatted(_ version: String?) -> String {
+        guard let version, !version.isEmpty else { return "Unavailable" }
+        return "v\(version)"
+    }
+}
 
 struct AboutView: View {
     @EnvironmentObject private var upgradePolicy: UpgradePolicyController
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     let savedRouteStore: SavedRouteStore
 
@@ -18,8 +165,6 @@ struct AboutView: View {
     let scheduleFeedEndDate: Date?
     let scheduleFeedVersion: String?
     let scheduleFeedLastCheckedAt: Date?
-    let scheduleFeedLastUpdatedAt: Date?
-    let scheduleFeedPreviousVersion: String?
     let onRequestLocation: () -> Void
     let onReloadSchedule: (@escaping @MainActor (PATCOGTFSUpdateService.UpdateStage) -> Void) async -> String
     let onOpenURL: (URL) -> Void
@@ -29,7 +174,6 @@ struct AboutView: View {
     @State private var scheduleReloadStage: PATCOGTFSUpdateService.UpdateStage?
     @State private var showDiagnostics = false
     @State private var showLiveLocationDiagnostics = false
-    @State private var showScheduleUpdateHistory = false
     @State private var showsStations = false
     @State private var showsFeedback = false
     @State private var showsTrackingAccuracy = true
@@ -38,20 +182,7 @@ struct AboutView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                LinearGradient(
-                    colors: [Color.patcoPanel, Color.patcoRow],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-                    .ignoresSafeArea()
-
                 VStack(spacing: 0) {
-                    informationHeader
-                        .padding(.horizontal, 22)
-                        .padding(.top, 18)
-                        .padding(.bottom, 12)
-                        .background(Color.patcoPanel.opacity(0.96))
-
                     ScrollView {
                         VStack(alignment: .leading, spacing: 16) {
                             HStack(alignment: .center, spacing: 12) {
@@ -64,20 +195,21 @@ struct AboutView: View {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text("Next PATCO Train")
                                     .font(.title3.weight(.bold))
-                                    .foregroundStyle(Color.patcoCharcoal)
+                                    .foregroundStyle(Color.patcoGold)
                                     .accessibilityIdentifier("information.title")
 
                                 Text("Unofficial PATCO schedule app")
                                     .font(.footnote.weight(.semibold))
-                                    .foregroundStyle(Color.patcoSurfaceText.opacity(0.62))
+                                    .foregroundStyle(.white)
 
                                 Text(versionText)
                                     .font(.caption2.weight(.medium).monospacedDigit())
-                                    .foregroundStyle(Color.patcoSurfaceText.opacity(0.50))
+                                    .foregroundStyle(Color.white.opacity(0.82))
                             }
                         }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.vertical, 4)
+                            .padding(.horizontal, 24)
                             .contentShape(Rectangle())
                             .onTapGesture(count: 5) {
                                 withAnimation(.easeInOut(duration: 0.2)) {
@@ -102,6 +234,9 @@ struct AboutView: View {
                                 .accessibilityIdentifier("diagnostics.versionInformation")
 
                                 Divider()
+                                diagnosticsHeading("Diagnostic collection")
+                                DiagnosticCollectionControls()
+                                Divider()
                                 diagnosticsHeading("Activity")
                                 NavigationLink {
                                     WidgetDiagnosticsView(isArrivalLog: true)
@@ -110,6 +245,13 @@ struct AboutView: View {
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityIdentifier("diagnostics.arrivalActivity")
+                                NavigationLink {
+                                    WidgetRefreshHealthView()
+                                } label: {
+                                    diagnosticsRow("Widget Refresh Health", systemImage: "chart.bar")
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("diagnostics.widgetRefreshHealth")
                                 NavigationLink {
                                     WidgetDiagnosticsView()
                                 } label: {
@@ -135,6 +277,7 @@ struct AboutView: View {
                                     NavigationStack {
                                         LocationDiagnosticsView(stations: stations)
                                     }
+                            .environment(\.colorScheme, .light)
                                 }
                                 #if PATCO_BLUETOOTH_ENABLED
                                 if BluetoothReleaseAvailability.isEnabled {
@@ -145,6 +288,13 @@ struct AboutView: View {
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityIdentifier("diagnostics.bluetoothSurvey")
+                                NavigationLink {
+                                    BluetoothLearningView()
+                                } label: {
+                                    diagnosticsRow("Bluetooth Station Learning", systemImage: "waveform")
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("diagnostics.bluetoothLearning")
                                 }
                                 #endif
 
@@ -179,11 +329,7 @@ struct AboutView: View {
                             }
                             .padding(14)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Color.patcoRow.opacity(0.62), in: RoundedRectangle(cornerRadius: 8))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 8)
-                                    .stroke(Color.patcoSurfaceText.opacity(0.10), lineWidth: 1)
-                            )
+                            .patcoBrandedPanel()
                             .transition(.opacity.combined(with: .move(edge: .top)))
                         }
 
@@ -195,28 +341,23 @@ struct AboutView: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(14)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.patcoRow.opacity(0.62), in: RoundedRectangle(cornerRadius: 8))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8)
-                                .stroke(Color.patcoSurfaceText.opacity(0.10), lineWidth: 1)
-                        )
+                        .patcoBrandedPanel()
 
-                        aboutActionRow(
-                            title: "Station information",
-                            subtitle: "Station map, details and accessibility",
-                            systemImage: "map"
-                        ) {
-                            showsStations = true
-                        }
-                        .accessibilityIdentifier("information.stations")
-                        .sheet(isPresented: $showsStations) {
-                            NearbyStationsView(stations: stations,
-                                locationProvider: locationProvider,
-                                requestLocation: onRequestLocation,
-                                openDirections: openStationDirections)
-                        }
-
-                        VStack(spacing: 10) {
+                        VStack(spacing: 8) {
+                            aboutActionRow(
+                                title: "Station information",
+                                subtitle: "Station map, details and accessibility",
+                                systemImage: "map"
+                            ) {
+                                showsStations = true
+                            }
+                            .accessibilityIdentifier("information.stations")
+                            .sheet(isPresented: $showsStations) {
+                                NearbyStationsView(stations: stations,
+                                    locationProvider: locationProvider,
+                                    requestLocation: onRequestLocation,
+                                    openDirections: openStationDirections)
+                            }
                             aboutLinkRow(
                                 title: "Official PATCO website",
                                 subtitle: "Schedules and service information",
@@ -249,6 +390,106 @@ struct AboutView: View {
                             .accessibilityIdentifier("information.feedback")
                             .sheet(isPresented: $showsFeedback) { FeedbackView() }
                         }
+                        .padding(9)
+                        .background(Color.patcoPanel, in: RoundedRectangle(cornerRadius: 18))
+                        .padding(.horizontal, 16)
+
+                        Text("Help")
+                            .font(.headline)
+                            .foregroundStyle(Color.patcoGold)
+                            .padding(.horizontal, 24)
+                            .accessibilityAddTraits(.isHeader)
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            Label("Getting to your train", systemImage: "figure.walk.motion")
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(Color.patcoSurfaceText)
+
+                            Text("Choose walking or driving to see whether you can reach a departure in time. Leave-by estimates allow about 2 minutes to reach the platform when walking, or 3 minutes to park and reach it when driving. Allow extra time when needed.")
+                                .font(.callout)
+                                .foregroundStyle(Color.patcoSurfaceText.opacity(0.72))
+                                .fixedSize(horizontal: false, vertical: true)
+
+                            if let locationActionTitle {
+                                Button(locationActionTitle) {
+                                    performLocationAction()
+                                }
+                                .font(.subheadline.weight(.semibold))
+                                .buttonStyle(PATCOSecondaryButtonStyle())
+                                .tint(Color.patcoAccent)
+                            }
+
+                            Divider()
+
+                            Label("Add the Home Screen widget", systemImage: "plus.square.on.square")
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(Color.patcoSurfaceText)
+                                .accessibilityAddTraits(.isHeader)
+
+                            Text("Touch and hold an empty area of your Home Screen. Tap Edit, then Add Widget. Search for Next PATCO Train, choose a size, then tap Add Widget and Done.")
+                                .font(.callout)
+                                .foregroundStyle(Color.patcoSurfaceText.opacity(0.72))
+                                .fixedSize(horizontal: false, vertical: true)
+
+                            Text("Widgets keep schedules current, but iOS may limit location updates. Open the app for the most accurate estimate.")
+                                .font(.caption)
+                                .foregroundStyle(Color.patcoSurfaceText.opacity(0.72))
+                                .fixedSize(horizontal: false, vertical: true)
+
+                            Divider()
+
+                            Label("Add the Lock Screen widget", systemImage: "plus.square.on.square")
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(Color.patcoSurfaceText)
+                                .accessibilityAddTraits(.isHeader)
+
+                            Text("Touch and hold your Lock Screen, then tap Customize. Tap Add Widgets below the clock, select Next PATCO Train, and tap the rectangular widget. Close the widget picker, then tap Done.")
+                                .font(.callout)
+                                .foregroundStyle(Color.patcoSurfaceText.opacity(0.72))
+                                .fixedSize(horizontal: false, vertical: true)
+
+                            Text("The widget shows upcoming scheduled trains. To show the scheduled times for one train, open Departure Details and turn on Show departure on Lock Screen.")
+                                .font(.caption)
+                                .foregroundStyle(Color.patcoSurfaceText.opacity(0.72))
+                                .fixedSize(horizontal: false, vertical: true)
+
+                        }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .patcoBrandedPanel()
+
+                        DisclosureGroup(isExpanded: $showsTrackingAccuracy) {
+                            Text("Trip tracking uses your phone's location and published schedules. GPS may be limited underground, so station progress and arrival times may be estimated or delayed. Always check station signs and train announcements, and confirm your stop before exiting.")
+                                .font(.callout)
+                                .foregroundStyle(Color.patcoSurfaceText.opacity(0.72))
+                                .padding(.top, 8)
+                        } label: {
+                            Label("Tracking accuracy", systemImage: "location.magnifyingglass")
+                                .font(.subheadline.weight(.bold))
+                                .frame(minHeight: 44, alignment: .leading)
+                        }
+                        .tint(Color.patcoAccent)
+                        .foregroundStyle(Color.patcoSurfaceText)
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .patcoBrandedPanel()
+                        .accessibilityIdentifier("information.trackingAccuracy")
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            Label("Siri shortcut", systemImage: "sparkles")
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(Color.patcoSurfaceText)
+
+                            Text("Create a personal shortcut in the Shortcuts app using the Get Next PATCO Trains action, then give it a phrase such as \"What are the next PATCO trains?\"")
+                                .font(.callout)
+                                .foregroundStyle(Color.patcoSurfaceText.opacity(0.72))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .patcoBrandedPanel()
+
+                        PATCOTextAlerts()
 
                         VStack(alignment: .leading, spacing: 10) {
                             Label("Schedule status", systemImage: "calendar")
@@ -271,35 +512,20 @@ struct AboutView: View {
                             DisclosureGroup("Schedule details") {
                                 VStack(alignment: .leading, spacing: 8) {
                                     scheduleMetadataHistoryRow(
-                                        title: "Feed version",
-                                        value: scheduleFeedVersionText,
+                                        title: "Active feed version",
+                                        value: ScheduleVersionText.formatted(scheduleFeedVersion),
                                         systemImage: "number.circle"
+                                    )
+                                    scheduleMetadataHistoryRow(
+                                        title: "Bundled feed version",
+                                        value: ScheduleVersionText.bundled,
+                                        systemImage: "shippingbox"
                                     )
                                     scheduleMetadataHistoryRow(
                                         title: "Last checked",
                                         value: scheduleFeedCheckText,
                                         systemImage: "clock.arrow.circlepath"
                                     )
-
-                                    DisclosureGroup("Schedule update history", isExpanded: $showScheduleUpdateHistory) {
-                                        VStack(alignment: .leading, spacing: 8) {
-                                            scheduleMetadataHistoryRow(
-                                                title: "Schedule updated",
-                                                value: scheduleFeedUpdateText,
-                                                systemImage: "arrow.down.circle"
-                                            )
-                                            if scheduleFeedPreviousVersion != nil {
-                                                scheduleMetadataHistoryRow(
-                                                    title: "Updated from",
-                                                    value: scheduleFeedPreviousVersionValue,
-                                                    systemImage: "arrow.backward.circle"
-                                                )
-                                            }
-                                        }
-                                        .padding(.top, 8)
-                                    }
-                                    .font(.footnote.weight(.semibold))
-                                    .foregroundStyle(Color.patcoAccent)
                                 }
                             }
                             .tint(Color.patcoAccent)
@@ -330,20 +556,8 @@ struct AboutView: View {
                                         Text("Refresh schedule")
                                     }
                                 }
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 11)
-                                .padding(.horizontal, 12)
-                                .contentShape(Rectangle())
                             }
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Color.patcoCharcoal)
-                            .background(Color.patcoGold, in: RoundedRectangle(cornerRadius: 7))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 7)
-                                    .stroke(Color.patcoSurfaceText.opacity(0.10), lineWidth: 1)
-                            )
-                            .buttonStyle(.plain)
-                            .opacity(isReloadingSchedule ? 0.88 : 1)
+                            .buttonStyle(PATCOPrimaryButtonStyle())
                             .disabled(isReloadingSchedule)
 
                             if let scheduleReloadMessage {
@@ -363,96 +577,17 @@ struct AboutView: View {
                         }
                         .padding(14)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.patcoRow.opacity(0.62), in: RoundedRectangle(cornerRadius: 8))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8)
-                                .stroke(Color.patcoSurfaceText.opacity(0.10), lineWidth: 1)
-                        )
-
-                        Text("Help")
-                            .font(.headline)
-                            .foregroundStyle(Color.patcoSurfaceText)
-                            .accessibilityAddTraits(.isHeader)
-
-                        VStack(alignment: .leading, spacing: 8) {
-                            Label("Getting to your train", systemImage: "figure.walk.motion")
-                                .font(.subheadline.weight(.bold))
-                                .foregroundStyle(Color.patcoSurfaceText)
-
-                            Text("Choose walking or driving to see whether you can reach a departure in time. Leave-by estimates allow about 2 minutes to reach the platform when walking, or 3 minutes to park and reach it when driving. Allow extra time when needed.")
-                                .font(.callout)
-                                .foregroundStyle(Color.patcoSurfaceText.opacity(0.72))
-                                .fixedSize(horizontal: false, vertical: true)
-
-                            Text("Widgets keep schedules current, but iOS may limit location updates. Open the app for the most accurate estimate.")
-                                .font(.callout)
-                                .foregroundStyle(Color.patcoSurfaceText.opacity(0.72))
-                                .fixedSize(horizontal: false, vertical: true)
-
-                            if let locationActionTitle {
-                                Button(locationActionTitle) {
-                                    performLocationAction()
-                                }
-                                .font(.subheadline.weight(.semibold))
-                                .buttonStyle(.bordered)
-                                .tint(Color.patcoAccent)
-                            }
-                        }
-                        .padding(14)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.patcoRow.opacity(0.62), in: RoundedRectangle(cornerRadius: 8))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8)
-                                .stroke(Color.patcoSurfaceText.opacity(0.10), lineWidth: 1)
-                        )
-
-                        DisclosureGroup(isExpanded: $showsTrackingAccuracy) {
-                            Text("Trip tracking uses your phone's location and published schedules. GPS may be limited underground, so station progress and arrival times may be estimated or delayed. Always check station signs and train announcements, and confirm your stop before exiting.")
-                                .font(.callout)
-                                .foregroundStyle(Color.patcoSurfaceText.opacity(0.72))
-                                .padding(.top, 8)
-                        } label: {
-                            Label("Tracking accuracy", systemImage: "location.magnifyingglass")
-                                .font(.subheadline.weight(.bold))
-                                .frame(minHeight: 44, alignment: .leading)
-                        }
-                        .tint(Color.patcoAccent)
-                        .foregroundStyle(Color.patcoSurfaceText)
-                        .padding(14)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.patcoRow.opacity(0.62), in: RoundedRectangle(cornerRadius: 8))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8)
-                                .stroke(Color.patcoSurfaceText.opacity(0.10), lineWidth: 1)
-                        )
-                        .accessibilityIdentifier("information.trackingAccuracy")
-
-                        VStack(alignment: .leading, spacing: 8) {
-                            Label("Siri shortcut", systemImage: "sparkles")
-                                .font(.subheadline.weight(.bold))
-                                .foregroundStyle(Color.patcoSurfaceText)
-
-                            Text("Create a personal shortcut in the Shortcuts app using the Get Next PATCO Trains action, then give it a phrase such as \"What are the next PATCO trains?\"")
-                                .font(.callout)
-                                .foregroundStyle(Color.patcoSurfaceText.opacity(0.72))
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .padding(14)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.patcoRow.opacity(0.62), in: RoundedRectangle(cornerRadius: 8))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8)
-                                .stroke(Color.patcoSurfaceText.opacity(0.10), lineWidth: 1)
-                        )
+                        .patcoBrandedPanel()
 
                         Text("Privacy & app information")
                             .font(.headline)
-                            .foregroundStyle(Color.patcoSurfaceText)
+                            .foregroundStyle(Color.patcoGold)
+                            .padding(.horizontal, 24)
                             .accessibilityAddTraits(.isHeader)
 
                         DisclosureGroup(isExpanded: $showsTravelSafety) {
                             VStack(alignment: .leading, spacing: 12) {
-                                Text("Schedules, arrival estimates, travel times, and predictions about which trains you can catch may be inaccurate, delayed, or unavailable. Estimates are not guarantees. Check official PATCO schedules, service alerts, and station announcements before traveling.")
+                                Text("Schedules, arrival estimates, travel times, and predictions about which trains you can make may be inaccurate, delayed, or unavailable. Estimates are not guarantees. Check official PATCO schedules, service alerts, and station announcements before traveling.")
                                 Text("Station accessibility information does not confirm current elevator availability. Verify accessibility arrangements with PATCO. Do not interact with the app while driving.")
                             }
                             .font(.callout)
@@ -468,11 +603,7 @@ struct AboutView: View {
                         .foregroundStyle(Color.patcoSurfaceText)
                         .padding(14)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.patcoRow.opacity(0.62), in: RoundedRectangle(cornerRadius: 8))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8)
-                                .stroke(Color.patcoSurfaceText.opacity(0.10), lineWidth: 1)
-                        )
+                        .patcoBrandedPanel()
                         .accessibilityIdentifier("information.travelSafety")
 
                         VStack(alignment: .leading, spacing: 10) {
@@ -491,11 +622,7 @@ struct AboutView: View {
                         }
                         .padding(14)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.patcoRow.opacity(0.62), in: RoundedRectangle(cornerRadius: 8))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8)
-                                .stroke(Color.patcoSurfaceText.opacity(0.10), lineWidth: 1)
-                        )
+                        .patcoBrandedPanel()
 
                         VStack(alignment: .leading, spacing: 10) {
                             Label("Open source software", systemImage: "shippingbox.fill")
@@ -522,60 +649,31 @@ struct AboutView: View {
                         }
                         .padding(14)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.patcoRow.opacity(0.62), in: RoundedRectangle(cornerRadius: 8))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8)
-                                .stroke(Color.patcoSurfaceText.opacity(0.10), lineWidth: 1)
-                        )
+                        .patcoBrandedPanel()
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 22)
-                        .padding(.top, 6)
+                        .padding(.top, 12)
                         .padding(.bottom, 28)
                     }
                     .scrollIndicators(.visible)
                 }
             }
-            .toolbar(.hidden, for: .navigationBar)
+            .navigationTitle("Information")
+            .modifier(PATCOBrandedTabSurface())
         }
         .foregroundStyle(Color.patcoSurfaceText)
         .tint(Color.patcoWine)
         .environment(\.colorScheme, .light)
     }
 
-    private var informationHeader: some View {
-        ZStack {
-            Text("Information")
-                .font(.title3.weight(.bold))
-                .foregroundStyle(Color.patcoSurfaceText)
-                .frame(maxWidth: .infinity)
-
-            HStack {
-                Spacer()
-
-                Button {
-                    dismiss()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.title2.weight(.semibold))
-                        .foregroundStyle(Color.patcoSurfaceText)
-                        .frame(width: 46, height: 46)
-                        .background(Color.patcoRow.opacity(0.88), in: Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Close information")
-            }
-        }
-    }
-
     private var versionDetails: some View {
         List {
-            Section("Installed app") {
+            PATCOBrandedSection("Installed app") {
                 Text("Current: \(versionText)")
                     .accessibilityIdentifier("diagnostics.currentVersion")
                 Text("Built: \(buildTimestampText)")
             }
-            Section("Upgrade policy") {
+            PATCOBrandedSection("Upgrade policy") {
                 if let rule = upgradePolicy.configuredRule {
                     Text("Minimum: \(rule.minimumSupportedVersion) (Build \(rule.minimumSupportedBuild))")
                         .accessibilityIdentifier("diagnostics.minimumVersion")
@@ -587,7 +685,7 @@ struct AboutView: View {
                 Text("Would require upgrade if enabled: \(upgradePolicy.wouldRequireUpdate.map { $0 ? "Yes" : "No" } ?? "Unavailable")")
                     .accessibilityIdentifier("diagnostics.wouldRequireUpgrade")
             }
-            Section("Policy source") {
+            PATCOBrandedSection("Policy source") {
                 Link(UpgradePolicyController.policyURL.absoluteString,
                      destination: UpgradePolicyController.policyURL)
                     .font(.footnote)
@@ -596,7 +694,8 @@ struct AboutView: View {
         }
         .textSelection(.enabled)
         .navigationTitle("Version information")
-        .navigationBarTitleDisplayMode(.inline)
+        .scrollContentBackground(.hidden)
+        .modifier(PATCOBrandedTabSurface())
     }
 
     private var buildTimestampText: String {
@@ -642,32 +741,11 @@ struct AboutView: View {
             .month(.defaultDigits).day(.defaultDigits).year())
     }
 
-    private var scheduleFeedUpdateText: String {
-        guard let scheduleFeedLastUpdatedAt else {
-            return "Included with the app"
-        }
-        return scheduleFeedLastUpdatedAt.formatted(.dateTime.month(.defaultDigits).day(.defaultDigits).year().hour().minute())
-    }
-
     private var scheduleFeedCheckText: String {
         guard let scheduleFeedLastCheckedAt else {
             return "Using the schedule included with the app"
         }
         return scheduleFeedLastCheckedAt.formatted(.dateTime.month(.defaultDigits).day(.defaultDigits).year().hour().minute())
-    }
-
-    private var scheduleFeedVersionText: String {
-        guard let scheduleFeedVersion, !scheduleFeedVersion.isEmpty else {
-            return "Included"
-        }
-        return "v\(scheduleFeedVersion)"
-    }
-
-    private var scheduleFeedPreviousVersionValue: String {
-        guard let scheduleFeedPreviousVersion, !scheduleFeedPreviousVersion.isEmpty else {
-            return "--"
-        }
-        return "v\(scheduleFeedPreviousVersion)"
     }
 
     private func scheduleMetadataHistoryRow(title: String, value: String, systemImage: String) -> some View {
@@ -767,7 +845,7 @@ struct AboutView: View {
                     .font(.headline)
                     .foregroundStyle(Color.patcoCharcoal)
                     .frame(width: 34, height: 34)
-                    .background(Color.patcoGold.opacity(0.95), in: Circle())
+                    .background(Color.patcoGold, in: Circle())
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(.subheadline.weight(.bold))
@@ -785,11 +863,7 @@ struct AboutView: View {
             }
             .foregroundStyle(Color.patcoSurfaceText)
             .padding(14)
-            .background(Color.patcoRow.opacity(0.86), in: RoundedRectangle(cornerRadius: 8))
-            .overlay(
-                RoundedRectangle(cornerRadius: 8)
-                    .stroke(Color.patcoGold.opacity(0.34), lineWidth: 1)
-            )
+            .background(.white, in: RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(.plain)
     }
@@ -861,6 +935,161 @@ private final class DiagnosticLocationMonitor: NSObject, ObservableObject, CLLoc
     }
 }
 
+#if PATCO_BLUETOOTH_ENABLED
+private struct FingerprintFile: Transferable {
+    let data: Data
+    static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(exportedContentType: .json) { (file: FingerprintFile) in file.data }
+            .suggestedFileName("PATCO-Station-Fingerprints.json")
+    }
+}
+
+private struct BluetoothLearningView: View {
+    private struct Report: Encodable {
+        let version = 4
+        let discovery: UndergroundDiscovery.Summary
+        let learned: UndergroundFingerprintLearner.Export
+        let builtInCounts: [String: Int]
+        let activityEnabled: Bool
+        let activity: [StationLearningLog.Row]
+        let attribution = "Unidentified signals within 60 seconds of scheduled arrival are grouped by nearest stop for review only. Counts are callbacks, not unique devices."
+        var franklinEastbound: StationLearningLog.Row? {
+            activity.first { $0.station == "Franklin Square" && $0.direction == "eastbound" }
+        }
+    }
+    @State private var report: Report?
+    @State private var snapshot: UndergroundFingerprintLearner.Export?
+    @State private var file: FingerprintFile?
+
+    var body: some View {
+        List {
+            if let snapshot, let file, let report {
+                Section {
+                    Text("Built-in fingerprints: \(BluetoothStationEvidence.candidates.count)")
+                    Text("Learned fingerprints: \(snapshot.fingerprintCount)")
+                    Text("Discovery signals: \(report.discovery.candidates.count)")
+                    Text("Promoted signals: \(report.discovery.candidates.filter { !$0.promotions.isEmpty }.count)")
+                    ShareLink(item: file, preview: SharePreview("Bluetooth station fingerprints")) {
+                        Label("Export fingerprints", systemImage: "square.and.arrow.up")
+                    }
+                } footer: {
+                    Text("Includes learning activity, signal hashes, stations, directions, qualifying trip counts, last qualifying dates and conflicts. No trip IDs, device IDs or coordinates.")
+                }
+                Section("Franklin Square · Eastbound") {
+                    if let row = report.discovery.builtInReliability.first(where: {
+                        $0.station == "Franklin Square" && $0.direction == "eastbound"
+                    }) {
+                        Text("Built-in detections: \(row.detectedTrips) of \(row.observedOpportunities) observed trips")
+                        Text("Missed between confirmed stops: \(row.bracketedMisses)")
+                    }
+                    Text("Learned signals: \(snapshot.signals.filter { $0.station == "Franklin Square" && $0.direction == "eastbound" }.count)")
+                    if let row = report.franklinEastbound {
+                        activityDetails(row)
+                    } else {
+                        Text("No detailed diagnostic counters for this stop.")
+                    }
+                }
+                Section("Bluetooth activity") {
+                    if !report.activityEnabled {
+                        Text("Recording is off. Enable Bluetooth station activity in Diagnostics before your next trip. Learning works with recording off.")
+                    }
+                    Text(report.attribution).font(.footnote)
+                    ForEach(report.activity.indices, id: \.self) { index in
+                        let row = report.activity[index]
+                        DisclosureGroup("\(row.station) · \(row.direction.capitalized)") {
+                            activityDetails(row)
+                        }
+                    }
+                }
+                Section("Discovery · Last 30 days") {
+                    Text("Two independent trips between the same confirmed stops can establish trust for that direction. Sightings alone do not count.").font(.footnote)
+                    ForEach(report.discovery.candidates, id: \.sha256Base64) { candidate in
+                        DisclosureGroup("\(candidate.sha256Base64.prefix(10)) · \(candidate.status)") {
+                            Text(candidate.surveyedFormat ? "Surveyed format" : "Other format · \(candidate.payloadBytes) bytes")
+                            ForEach(candidate.independentTripsByDirection.keys.sorted(), id: \.self) { direction in
+                                Text("\(direction.capitalized): \(candidate.qualifyingTripsByDirection[direction] ?? 0) qualifying trips")
+                                if let station = candidate.promotions[direction] {
+                                    Text("Trusted for \(station) · \(direction.capitalized)")
+                                } else if let date = candidate.timingDemotions[direction] {
+                                    Text("Trust removed after timing conflicts · \(date.formatted())")
+                                }
+                            }
+                            ForEach(candidate.observations.indices, id: \.self) { index in
+                                let item = candidate.observations[index]
+                                Text("\(item.direction.capitalized) · \(item.station ?? "Unassigned") · \(item.basis)")
+                            }
+                        }
+                    }
+                }
+                Section("Built-in fingerprints by station") {
+                    ForEach(BluetoothStationEvidence.westboundUnderground, id: \.self) { name in
+                        DisclosureGroup("\(name) · \(report.builtInCounts[name] ?? 0)") {
+                            ForEach(report.discovery.builtInReliability.indices, id: \.self) { index in
+                                let row = report.discovery.builtInReliability[index]
+                                if row.station == name {
+                                    Text("\(row.direction.capitalized) · \(row.sha256Base64.prefix(8)): \(row.detectedTrips) of \(row.observedOpportunities) observed trips")
+                                }
+                            }
+                        }
+                    }
+                }
+                ForEach(snapshot.signals.indices, id: \.self) { index in
+                    let signal = snapshot.signals[index]
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("\(signal.station) · \(signal.direction.capitalized)").font(.headline)
+                        Text("\(signal.status) · \(signal.qualifyingTrips) qualifying trips")
+                        if let date = signal.lastQualifyingTrip {
+                            Text("Last qualifying trip: \(date.formatted())")
+                        }
+                        Text(String(signal.sha256Base64.prefix(12))).font(.caption.monospaced())
+                    }
+                }
+            } else {
+                Text("Could not read saved fingerprints. No data was changed.")
+            }
+        }
+        .navigationTitle("Bluetooth Station Learning")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear(perform: reload)
+        .refreshable { reload() }
+    }
+
+    private func activityDetails(_ row: StationLearningLog.Row) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text("Active scan checks: \(row.scanChecks)")
+            Text("Signals received: \(row.outcomes.values.reduce(0, +))")
+            Text("Grouped by schedule only: \(row.scheduledCallbacks)")
+            Text("Station detections: \(row.marks)")
+            ForEach(row.outcomes.keys.sorted(), id: \.self) { reason in
+                Text("\(reason): \(row.outcomes[reason, default: 0])")
+            }
+            ForEach(row.formats.keys.sorted(), id: \.self) { format in
+                Text("\(format): \(row.formats[format, default: 0])").font(.footnote)
+            }
+        }
+    }
+
+    private func reload() {
+            do {
+                let learned = try UndergroundFingerprintLearner.exportSnapshot()
+                let counts = Dictionary(grouping: BluetoothStationEvidence.candidates, by: \.station).mapValues(\.count)
+                let report = Report(discovery: UndergroundDiscovery.shared.summary(), learned: learned, builtInCounts: counts,
+                                    activityEnabled: DiagnosticCollection.bluetooth.enabled,
+                                    activity: StationLearningLog.shared.snapshot)
+                let encoder = JSONEncoder()
+                encoder.dateEncodingStrategy = .iso8601
+                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                file = FingerprintFile(data: try encoder.encode(report))
+                self.report = report
+                snapshot = learned
+            } catch {
+                snapshot = nil
+                file = nil
+            }
+    }
+}
+#endif
+
 private struct LocationDiagnosticsView: View {
     let stations: [Station]
     @ObservedObject private var tripProgress = TripProgressStore.shared
@@ -894,7 +1123,7 @@ private struct LocationDiagnosticsView: View {
                 if monitor.location == nil {
                     Text(monitor.status)
                         .padding(12)
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                        .patcoBrandedPanel()
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -905,18 +1134,16 @@ private struct LocationDiagnosticsView: View {
             }
             .frame(maxHeight: geometry.size.height * 0.55)
             .layoutPriority(1)
-            .background(Color(uiColor: .systemBackground))
+            .patcoBrandedPanel()
+            .padding(.vertical, 8)
         }
         }
         .navigationTitle("Location Diagnostics")
-        .navigationBarTitleDisplayMode(.inline)
+        .modifier(PATCOBrandedTabSurface())
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button { dismiss() } label: {
-                    Image(systemName: "xmark")
-                }
-                .accessibilityLabel("Close location diagnostics")
-            }
+                PATCOCloseButton(label: "Close location diagnostics") { dismiss() }
+            }.patcoFlatToolbar()
         }
         .onAppear {
             visible = true
@@ -997,6 +1224,78 @@ private struct LocationDiagnosticsView: View {
     }
 }
 
+private struct DiagnosticCollectionControls: View {
+    @State private var confirmClear = false
+    @State private var clearing = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            DiagnosticSwitch(.arrivals, "Arrival and trip activity")
+            #if PATCO_BLUETOOTH_ENABLED
+            if BluetoothReleaseAvailability.isEnabled {
+                DiagnosticSwitch(.bluetooth, "Bluetooth station activity")
+            }
+            #endif
+            DiagnosticSwitch(.widget, "Widget activity")
+            DiagnosticSwitch(.health, "Widget refresh health")
+            DiagnosticSwitch(.snapshots, "Route and schedule snapshots")
+            DiagnosticSwitch(.indicator, "Widget refresh indicator")
+            Text("Off by default. Turning off a log stops new entries. Existing logs stay on this device until cleared. The indicator is display only.")
+                .font(.caption)
+                .foregroundStyle(Color.patcoSurfaceText.opacity(0.72))
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Clear diagnostic history", role: .destructive) { confirmClear = true }
+                .disabled(clearing)
+                .frame(minHeight: 44)
+                .confirmationDialog("Clear saved diagnostic history?", isPresented: $confirmClear, titleVisibility: .visible) {
+                    Button("Clear history", role: .destructive) {
+                        #if PATCO_BLUETOOTH_ENABLED
+                        StationLearningLog.shared.clear()
+                        #endif
+                        clearing = true
+                        Task {
+                            await SharedStorageExecutor.run {
+                                ArrivalDiagnostics.clear()
+                                SharedWidgetDiagnostics.clear()
+                                WidgetRefreshHealth.clear()
+                                SharedDiagnosticState.clear()
+                            }
+                            clearing = false
+                        }
+                    }
+                } message: {
+                    Text("Removes arrival and Bluetooth activity, widget logs, refresh history and diagnostic snapshots. Your trips and learned station signals are kept.")
+                }
+        }
+        .font(.callout)
+        .foregroundStyle(Color.patcoSurfaceText)
+        .tint(Color.patcoAccent)
+    }
+}
+
+private struct DiagnosticSwitch: View {
+    let option: DiagnosticCollection
+    let title: String
+    @AppStorage private var enabled: Bool
+
+    init(_ option: DiagnosticCollection, _ title: String) {
+        self.option = option
+        self.title = title
+        _enabled = AppStorage(wrappedValue: false, option.key, store: DiagnosticCollection.store)
+    }
+
+    var body: some View {
+        Toggle(title, isOn: $enabled)
+            .frame(minHeight: 44)
+            .accessibilityIdentifier(option.key)
+            .onChange(of: enabled) { _, _ in
+                if option == .indicator, InstalledWidgets.current.contains(.home) {
+                    InstalledWidgets.reload(.home)
+                }
+            }
+    }
+}
+
 private enum DiagnosticReportKind: String, CaseIterable, Identifiable {
     case route = "Route Decisions"
     case refresh = "Refresh Status"
@@ -1021,25 +1320,33 @@ private enum DiagnosticReportKind: String, CaseIterable, Identifiable {
 private struct DiagnosticReportSection {
     let title: String
     let rows: [(label: String, value: String)]
+    var days: [DiagnosticReportSection] = []
+    var pdfURL: URL? = nil
 }
 
 private struct DiagnosticReportView: View {
     let kind: DiagnosticReportKind
     @State private var sections: [DiagnosticReportSection] = []
+    @State private var schedulePDF: BrowserURL?
     @State private var scheduleCheckDate = Date()
     @State private var isCheckingSchedules = false
     @State private var scheduleCheckStatus: String?
 
     private var exportText: String {
-        ([kind.rawValue] + sections.map { section in
-            section.title + "\n" + section.rows.map { "\($0.label): \($0.value)" }.joined(separator: "\n")
-        }).joined(separator: "\n\n")
+        var blocks = [kind.rawValue]
+        for section in sections {
+            for item in [section] + section.days {
+                let lines = item.rows.map { "\($0.label): \($0.value)" }
+                blocks.append(([item.title] + lines).joined(separator: "\n"))
+            }
+        }
+        return blocks.joined(separator: "\n\n")
     }
 
     var body: some View {
         List {
             if kind == .schedule {
-                Section("Special schedule recheck") {
+                PATCOBrandedSection("Special schedule recheck") {
                     DatePicker("Schedule date", selection: $scheduleCheckDate, displayedComponents: .date)
                         .environment(\.timeZone, PATCOClock.calendar.timeZone)
                         .disabled(isCheckingSchedules)
@@ -1059,30 +1366,55 @@ private struct DiagnosticReportView: View {
                 }
             }
             ForEach(sections.indices, id: \.self) { index in
-                Section(sections[index].title) {
-                    ForEach(sections[index].rows.indices, id: \.self) { rowIndex in
-                        let row = sections[index].rows[rowIndex]
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(row.label).font(.subheadline.weight(.semibold))
-                            Text(row.value).font(.footnote).foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
+                let section = sections[index]
+                if section.days.isEmpty {
+                    PATCOBrandedSection(section.title) {
+                        reportRows(section)
+                    }
+                } else {
+                    PATCOBrandedSection {
+                        DisclosureGroup(section.title) {
+                            ForEach(section.days, id: \.title) { day in
+                                DisclosureGroup(day.title) {
+                                    if let url = day.pdfURL {
+                                        Button {
+                                            schedulePDF = BrowserURL(url: url)
+                                        } label: {
+                                            Label("View PDF", systemImage: "doc.richtext")
+                                                .frame(maxWidth: .infinity, minHeight: 44)
+                                        }
+                                        .buttonStyle(.borderedProminent)
+                                        .tint(Color.patcoAccent)
+                                        .foregroundStyle(.white)
+                                    }
+                                    reportRows(day)
+                                }
+                                .accessibilityIdentifier("diagnostics.scheduleDay.\(day.title)")
+                            }
                         }
+                        .tint(Color.patcoAccent)
                     }
                 }
             }
         }
         .textSelection(.enabled)
         .navigationTitle(kind.rawValue)
-        .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $schedulePDF) { document in
+            SafariView(url: document.url)
+        }
+        .scrollContentBackground(.hidden)
+        .modifier(PATCOBrandedTabSurface())
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 ShareLink(item: exportText) { Image(systemName: "square.and.arrow.up") }
+                    .buttonStyle(PATCOToolbarButtonStyle())
                     .accessibilityLabel("Export \(kind.rawValue.lowercased())")
-            }
+            }.patcoFlatToolbar()
             ToolbarItem(placement: .topBarTrailing) {
                 Button(action: reload) { Image(systemName: "arrow.clockwise") }
+                    .buttonStyle(PATCOToolbarButtonStyle())
                     .accessibilityLabel("Reload recorded diagnostics")
-            }
+            }.patcoFlatToolbar()
         }
         .onAppear(perform: reload)
     }
@@ -1093,6 +1425,17 @@ private struct DiagnosticReportView: View {
 
     private func reload() {
         Task { await reloadNow() }
+    }
+
+    private func reportRows(_ section: DiagnosticReportSection) -> some View {
+        ForEach(section.rows.indices, id: \.self) { index in
+            let row = section.rows[index]
+            VStack(alignment: .leading, spacing: 3) {
+                Text(row.label).font(.subheadline.weight(.semibold))
+                Text(row.value).font(.footnote).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 
     @MainActor private func forceScheduleCheck() {
@@ -1195,10 +1538,11 @@ private struct DiagnosticReportView: View {
             let metadata = store.feedMetadata
             var report: [DiagnosticReportSection] = [.init(title: "Schedule feed", rows: [
                 ("Source", metadata == nil ? "Bundled schedule" : "Downloaded cache"),
-                ("Feed version", store.scheduleFeedVersion ?? "Unavailable"),
+                ("Active feed version", ScheduleVersionText.formatted(store.scheduleFeedVersion)),
+                ("Bundled feed version", ScheduleVersionText.bundled),
                 ("Valid through", dateText(store.scheduleFeedEndDate)),
                 ("Last successful download/check", dateText(store.scheduleFeedLastCheckedAt)),
-                ("Last schedule change", dateText(store.scheduleFeedLastUpdatedAt)),
+                ("Last downloaded schedule change", dateText(store.scheduleFeedLastUpdatedAt)),
                 ("Expired", store.feed.map { $0.isExpired(on: now) ? "Yes" : "No" } ?? "Unknown"),
                 ("Feed URL", metadata?.sourceURL.absoluteString ?? "Bundled resource"),
                 ("Load error", store.loadError.map { String(describing: $0) } ?? "None")
@@ -1209,7 +1553,14 @@ private struct DiagnosticReportView: View {
             let schedules = SharedSpecialScheduleCache.schedules(matching: dates, calendar: calendar)
             do {
                 let saved = try SharedSpecialScheduleCache.storage.read()
-                let keys = Set(saved.days.keys).union(dates.map { SpecialScheduleSnapshot.key($0) }).sorted().reversed()
+                let window = Set(dates.map { SpecialScheduleSnapshot.key($0) })
+                let keys = Set(saved.days.keys).union(window).sorted().reversed()
+                let formatter = DateFormatter()
+                formatter.calendar = calendar
+                formatter.timeZone = calendar.timeZone
+                formatter.locale = Locale(identifier: "en_US_POSIX")
+                formatter.dateFormat = "yyyyMMdd"
+                var days: [DiagnosticReportSection] = []
                 for key in keys {
                     let day = saved.days[key]
                     let check = day?.lastCheck
@@ -1230,8 +1581,29 @@ private struct DiagnosticReportView: View {
                     if let row = check?.row { rows.append(("Timetable row", String(row))) }
                     if let station = check?.station { rows.append(("Station", station)) }
                     if let text = check?.text { rows.append(("Extracted row", text)) }
-                    report.append(.init(title: "Special schedule check - \(key)", rows: rows))
+                    if window.contains(key) {
+                        let cached = schedules.contains { SpecialScheduleSnapshot.key($0.serviceDate) == key }
+                        rows.append(("In compatible cache", cached ? "Yes" : "No"))
+                    }
+                    if let schedule = day?.schedule {
+                        rows.append(("Saved schedule", schedule.title))
+                        rows.append(("Trips", String(schedule.trips.count)))
+                        rows.append(("Schedule PDF", schedule.sourceURL.absoluteString))
+                    }
+                    let title = formatter.date(from: key).map {
+                        $0.formatted(Date.FormatStyle(timeZone: calendar.timeZone)
+                            .weekday(.abbreviated).month(.abbreviated).day().year())
+                    } ?? key
+                    // A failed parse can still have a PDF; a no-schedule check links to the listing.
+                    let pdfURL = [check?.sourceURL, day?.schedule?.sourceURL]
+                        .compactMap { $0 }
+                        .first { url in
+                            url.pathExtension.lowercased() == "pdf" && url.host != nil &&
+                                ["https", "http"].contains(url.scheme?.lowercased() ?? "")
+                        }
+                    days.append(.init(title: title, rows: rows, pdfURL: pdfURL))
                 }
+                report.append(.init(title: "Special schedules by date", rows: [], days: days))
             } catch {
                 report.append(.init(title: "Special schedule check history", rows: [("Read error", error.localizedDescription)]))
             }
@@ -1239,17 +1611,505 @@ private struct DiagnosticReportView: View {
                 let snapshot = SharedDiagnosticState.snapshot(for: surface)
                 report.append(.init(title: "\(surface.rawValue) last reported special schedules", rows: [
                     ("Recorded", dateText(snapshot?.recordedAt)),
-                    ("Applied to reported data", snapshot?.appliedSpecialSchedules.map {
-                        $0.isEmpty ? "None" : $0.joined(separator: "; ")
+                    ("Applied to reported data", snapshot?.appliedSpecialSchedules.map { schedules in
+                        guard !schedules.isEmpty else { return "None" }
+                        // Saved reports use "title (service date)"; the title often repeats the date.
+                        return schedules.map { entry in
+                            guard entry.hasSuffix(")"),
+                                  let separator = entry.range(of: " (", options: .backwards) else {
+                                return entry
+                            }
+                            return String(entry[separator.upperBound...].dropLast())
+                        }.joined(separator: "\n")
                     } ?? "Not recorded")
                 ]))
             }
-            report.append(.init(title: "Special schedules cached for yesterday / today / tomorrow", rows:
-                schedules.isEmpty ? [("Status", "None in the compatible cache")] : schedules.map {
-                    ($0.title, "Service date: \(dateText($0.serviceDate)); \($0.trips.count) trips; PDF: \($0.sourceURL.absoluteString)")
-                }))
             report.append(.init(title: "Scope", rows: [("Status", "This report shows saved results. Forced checks download and re-parse PDFs for the selected date and adjacent days. A cached special schedule is not necessarily applied to the route or selected date.")]))
             sections = report
+        }
+    }
+}
+
+private struct WidgetRefreshHealthView: View {
+    @AppStorage(WidgetRefreshHealth.indicatorKey, store: UserDefaults(suiteName: WidgetReachabilitySettings.suiteName))
+    private var showIndicator = false
+    typealias Run = WidgetRefreshHealth.Run
+    @State private var currentBuildOnly = true
+    @State private var allRuns: [Run] = []
+    @State private var currentRuns: [Run] = []
+    @State private var allReport = ""
+    @State private var currentReport = ""
+    private var records: [Run] { currentBuildOnly ? currentRuns : allRuns }
+    private var report: String { currentBuildOnly ? currentReport : allReport }
+    @State private var now = Date()
+    @State private var expanded = false
+
+    private func reload() {
+        Task {
+            let date = Date()
+            let snapshot = await SharedStorageExecutor.run {
+                let history = WidgetRefreshHealth.history(at: date)
+                let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+                let current = history.filter { build != nil && $0.build == build }
+                let schedule = SharedSpecialScheduleCache.snapshot()
+                let state = schedule.verificationState(for: date, at: date)
+                let verified = schedule.days[SpecialScheduleSnapshot.key(date)]?.lastSuccessAt
+                    .flatMap { $0 <= date ? $0 : nil }
+                return (history, Self.exportText(history, at: date, currentOnly: false, verified: verified, state: state),
+                        current, Self.exportText(current, at: date, currentOnly: true, verified: verified, state: state), verified, state)
+            }
+            allRuns = snapshot.0
+            allReport = snapshot.1
+            currentRuns = snapshot.2
+            currentReport = snapshot.3
+            scheduleVerified = snapshot.4
+            scheduleState = snapshot.5
+            now = date
+        }
+    }
+
+    @State private var scheduleVerified: Date?
+    @State private var scheduleState = "Checking"
+
+    private func duration(_ seconds: TimeInterval) -> String {
+        if seconds < 1 { return "<1 sec" }
+        return Duration.seconds(seconds).formatted(.units(allowed: [.hours, .minutes, .seconds], maximumUnitCount: 2))
+    }
+
+    private func stamp(_ date: Date) -> String {
+        date.formatted(.dateTime.month(.abbreviated).day().hour().minute().second())
+    }
+
+    var body: some View {
+        let runs = records.filter { $0.activity == nil }
+        let day = runs.filter { now.timeIntervalSince($0.start) <= 86400 }
+        let home = day.filter(\.timeline)
+        let gaps = zip(home, home.dropFirst()).map { newer, older in newer.start.timeIntervalSince(older.start) }
+        let maps = day.flatMap(\.maps)
+        let saved = maps.filter { $0 == "Saved" }.count
+        let coverageGaps = WidgetRefreshHealth.guidanceGaps(runs, at: now)
+        let coverage = WidgetRefreshHealth.Coverage(records, now: now)
+        let timing = WidgetRefreshHealth.Timing(runs: records, now: now)
+        List {
+            PATCOBrandedSection("Home Screen widget") {
+                Toggle("Current build only", isOn: $currentBuildOnly)
+                Toggle("Show refresh indicator", isOn: $showIndicator)
+                    .tint(Color.patcoAccent)
+                    .onChange(of: showIndicator) { _, _ in
+                        guard InstalledWidgets.current.contains(.home) else { return }
+                        WidgetRefreshHealth.recordReload("Refresh indicator changed")
+                        InstalledWidgets.reload(.home)
+                    }
+                Text("For about five minutes after a refresh: green means a new Maps estimate, yellow means a cached or approximate estimate, and red means no usable estimate.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            PATCOBrandedSection("Home Screen · Last 24 hours") {
+                LabeledContent("Timeline runs", value: "\(home.count)")
+                LabeledContent("Timelines prepared", value: "\(home.filter { $0.finished != nil }.count)")
+                LabeledContent("Manual refreshes", value: "\(day.filter { $0.kind == "Manual refresh" }.count)")
+                if let last = home.first {
+                    LabeledContent("Last run", value: stamp(last.start))
+                }
+                if let longest = gaps.max() {
+                    LabeledContent("Average interval", value: duration(gaps.reduce(0, +) / Double(gaps.count)))
+                    LabeledContent("Longest gap", value: duration(longest))
+                }
+                Text("Intervals count distinct timeline runs, including those after taps. iOS doesn’t report the trigger or confirm a redraw.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            triggerSections(timing)
+            timingSection(timing)
+            PATCOBrandedSection("Reachability gaps · Last 24 hours") {
+                if let fraction = coverage.usable {
+                    LabeledContent("Estimated guidance coverage", value: fraction.formatted(.percent.precision(.fractionLength(1))))
+                    LabeledContent("After recommendation expired", value: duration(coverage.expired))
+                }
+                if !runs.contains(where: { $0.timeline && $0.projectedGaps != nil &&
+                    ($0.finished ?? .distantPast) > now.addingTimeInterval(-86400) }) && coverageGaps.isEmpty {
+                    Text("Waiting for a Home Screen timeline.").foregroundStyle(.secondary)
+                } else {
+                    LabeledContent("Gaps", value: String(coverageGaps.count))
+                    LabeledContent("Time without guidance", value: coverageGaps.isEmpty ? "0 sec" :
+                        duration(coverageGaps.reduce(0) { $0 + $1.duration }))
+                    if let longest = coverageGaps.map(\.duration).max() {
+                        LabeledContent("Longest gap", value: duration(longest))
+                        DisclosureGroup("Gap history") {
+                            ForEach(coverageGaps.reversed(), id: \.start) { gap in
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(duration(gap.duration)).font(.subheadline.bold())
+                                    Text(stamp(gap.start) + " to " + (gap.end == now ? "now" : stamp(gap.end)))
+                                        .font(.footnote).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                }
+                Text("Estimated from prepared Home Screen timelines with departures but no reachability. Excludes disabled guidance and time at the station. Actual display times may differ.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            PATCOBrandedSection("Today’s schedule") {
+                LabeledContent("Background checks · 24h", value: "\(coverage.verified) verified, \(coverage.failed) failed")
+                LabeledContent("Pending / possibly interrupted", value: "\(coverage.pending) / \(coverage.interrupted)")
+                LabeledContent("Superseded checks", value: String(coverage.superseded))
+                LabeledContent("Schedule check", value: scheduleState)
+                LabeledContent("Last verified", value: scheduleVerified.map(stamp) ?? "Not verified")
+                LabeledContent("Cache age", value: scheduleVerified.map { duration(now.timeIntervalSince($0)) } ?? "Unknown")
+                if scheduleVerified.map({ now.timeIntervalSince($0) >= SpecialScheduleSnapshot.widgetWarningAge }) ?? true {
+                    Label("Schedule not verified in the last hour", systemImage: "exclamationmark.triangle")
+                }
+            }
+            PATCOBrandedSection("Travel estimates · Last 24 hours") {
+                LabeledContent("Fresh location fixes", value: "\(day.filter { $0.gps == "Fresh" }.count)")
+                LabeledContent("Maps requests", value: "\(maps.count)")
+                LabeledContent("Estimates saved", value: "\(saved)")
+                LabeledContent("Maps save rate", value: maps.isEmpty ? "No requests" :
+                    (Double(saved) / Double(maps.count)).formatted(.percent.precision(.fractionLength(0))))
+                LabeledContent("Timelines using cached Maps", value: "\(home.filter(\.cached).count)")
+                LabeledContent("Reachability unavailable", value: "\(home.filter { $0.statuses == 0 }.count)")
+                Text("Location and Maps totals include manual refreshes and mode changes. A run can check both walking and driving. Only completed requests are counted.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            PATCOBrandedSection("Refresh history") {
+                if runs.isEmpty {
+                    Text("No refreshes recorded in the last seven days.").foregroundStyle(.secondary)
+                } else {
+                    DisclosureGroup("Last 7 days (\(runs.count))", isExpanded: $expanded) {
+                        ForEach(runs) { run in
+                            DisclosureGroup {
+                                details(run, timing: timing.observations[run.id])
+                            } label: {
+                                VStack(alignment: .leading) {
+                                    Text(stamp(run.start)).font(.subheadline.bold())
+                                    if let trigger = timing.triggers[run.id] {
+                                        Text(trigger.rawValue).font(.footnote.bold())
+                                        if let event = timing.evidence[run.id] {
+                                            Text(activityLabel(event)).font(.footnote).foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    if let match = timing.observations[run.id] {
+                                        timingLabel(match)
+                                    }
+                                    Text(run.kind + " · " + (run.finished == nil ? run.incompleteStatus(in: runs, at: now) :
+                                        run.maps.last.map { "Maps: " + $0 } ?? run.source ?? "No estimate"))
+                                        .font(.footnote).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle("Widget Refresh Health")
+        .navigationBarTitleDisplayMode(.inline)
+        .scrollContentBackground(.hidden)
+        .modifier(PATCOBrandedTabSurface())
+        .onAppear(perform: reload)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                ShareLink(item: report, subject: Text("Widget Refresh Health")) {
+                    Image(systemName: "square.and.arrow.up")
+                }
+                .buttonStyle(PATCOToolbarButtonStyle())
+                .accessibilityLabel("Export Widget Refresh Health")
+                .disabled(report.isEmpty)
+            }.patcoFlatToolbar()
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(action: reload) { Image(systemName: "arrow.clockwise") }
+                    .buttonStyle(PATCOToolbarButtonStyle())
+                    .accessibilityLabel("Reload refresh health")
+            }.patcoFlatToolbar()
+        }
+    }
+
+    private func activityLabel(_ event: Run) -> String {
+        let label = stamp(event.start) + " · " + event.kind + (event.source.map { ": " + $0 } ?? "")
+        return label + Self.transferDetail(event)
+    }
+
+    nonisolated private static func transferDetail(_ event: Run) -> String {
+        guard let id = event.transfer else { return "" }
+        let days = (event.transferDates ?? []).map { SpecialScheduleSnapshot.key($0) }
+        return " · Transfer \(id.uuidString.prefix(8)) · Service days: \(days.joined(separator: ", "))"
+    }
+
+    nonisolated private static func recommendationDetail(_ run: Run, stamp: (Date) -> String) -> String? {
+        guard let changes = run.recommendations, let first = changes.first else { return nil }
+        var text = "Recommended departure: " + (first.departure.map(stamp) ?? "None")
+        for change in changes.dropFirst() {
+            text += "; prepared for \(stamp(change.from)): " + (change.departure.map(stamp) ?? "None")
+        }
+        return text
+    }
+
+    @ViewBuilder private func triggerSections(_ timing: WidgetRefreshHealth.Timing) -> some View {
+        PATCOBrandedSection("Refresh sources · Last 24 hours") {
+            ForEach(WidgetRefreshHealth.Trigger.allCases, id: \.self) { trigger in
+                LabeledContent(trigger.rawValue, value: String(timing.counts[trigger, default: 0]))
+            }
+            Text("Estimated from the preceding 30 seconds of taps and reload requests, or 10 seconds after app activation. iOS doesn’t confirm triggers.")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+        PATCOBrandedSection("Likely automatic refreshes") {
+            if let last = timing.lastAutomaticCompletion {
+                LabeledContent("Last completed", value: stamp(last))
+                LabeledContent("Time since completion", value: duration(now.timeIntervalSince(last)))
+            } else {
+                Text("No completed automatic refresh recorded in the last 7 days.")
+            }
+            let intervals = timing.automaticIntervals
+            let delays = timing.automaticDelays
+            if let longest = intervals.max() {
+                LabeledContent("Average interval · 24h", value: duration(intervals.reduce(0, +) / Double(intervals.count)))
+                LabeledContent("Longest interval · 24h", value: duration(longest))
+            }
+            if let longest = delays.max() {
+                LabeledContent("Average delay · 24h", value: duration(delays.reduce(0, +) / Double(delays.count)))
+                LabeledContent("Longest delay · 24h", value: duration(longest))
+                LabeledContent("Within 5 minutes · 24h", value: "\(delays.filter { $0 <= 300 }.count) of \(delays.count)")
+            } else {
+                Text("No comparable automatic delays in the last 24 hours.")
+            }
+            Text("Intervals compare automatic starts. Delays compare each start to the preceding timeline’s request, excluding early starts.")
+                .font(.footnote).foregroundStyle(.secondary)
+            DisclosureGroup("App and widget activity · 7 days (\(timing.activities.count))") {
+                ForEach(timing.activities.reversed()) { event in
+                    Text(activityLabel(event)).font(.footnote)
+                }
+            }
+        }
+    }
+
+    nonisolated private static func exportText(_ records: [Run], at now: Date, currentOnly: Bool, verified: Date?, state: String) -> String {
+        let runs = records.filter { $0.activity == nil }
+        let formatter = ISO8601DateFormatter()
+        formatter.timeZone = .current
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        func stamp(_ date: Date) -> String { formatter.string(from: date) }
+        func seconds(_ value: TimeInterval) -> String { String(format: "%.1fs", value) }
+        func percent(_ count: Int, of total: Int) -> String {
+            guard total > 0 else { return "No requests" }
+            return (Double(count) / Double(total)).formatted(.percent.precision(.fractionLength(0)))
+        }
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "unknown"
+        let build = info?["CFBundleVersion"] as? String ?? "unknown"
+        let day = runs.filter { now.timeIntervalSince($0.start) <= 86400 }
+        let home = day.filter(\.timeline)
+        let intervals = zip(home, home.dropFirst()).map { $0.start.timeIntervalSince($1.start) }
+        let timing = WidgetRefreshHealth.Timing(runs: records, now: now)
+        let gaps = WidgetRefreshHealth.guidanceGaps(runs, at: now)
+        let maps = day.flatMap(\.maps)
+        let saved = maps.filter { $0 == "Saved" }.count
+        var lines = [
+            "Widget Refresh Health | \(stamp(now))",
+            currentOnly ? "Scope: Current build only" : "Scope: All builds, including unknown",
+            "App \(version) (\(build)) | \(ProcessInfo.processInfo.operatingSystemVersionString)",
+            "Home Screen | Last 24 hours",
+            "Timeline runs: \(home.count); prepared: \(home.filter { $0.finished != nil }.count)",
+            "Manual refreshes: \(day.filter { $0.kind == "Manual refresh" }.count)"
+        ]
+        if let longest = intervals.max() {
+            lines.append("Average interval: \(seconds(intervals.reduce(0, +) / Double(intervals.count))); longest: \(seconds(longest))")
+        }
+        lines += ["", "Estimated refresh sources | Last 24 hours",
+                  "Window: 30s after taps or reload requests, 10s after app activation. iOS does not confirm triggers."]
+        for trigger in WidgetRefreshHealth.Trigger.allCases {
+            lines.append("\(trigger.rawValue): \(timing.counts[trigger, default: 0])")
+        }
+        lines.append("Last likely automatic completion: " + (timing.lastAutomaticCompletion.map {
+            "\(stamp($0)) (\(seconds(now.timeIntervalSince($0))) ago)"
+        } ?? "None in 7 days"))
+        let intervalsAuto = timing.automaticIntervals
+        let delaysAuto = timing.automaticDelays
+        if let longest = intervalsAuto.max() {
+            lines.append("Automatic start intervals: average \(seconds(intervalsAuto.reduce(0, +) / Double(intervalsAuto.count))); longest \(seconds(longest))")
+        }
+        if let longest = delaysAuto.max() {
+            lines.append("Automatic delays excluding early starts: average \(seconds(delaysAuto.reduce(0, +) / Double(delaysAuto.count))); longest \(seconds(longest)); within 5 minutes: \(delaysAuto.filter { $0 <= 300 }.count) of \(delaysAuto.count)")
+        }
+        for mode in timing.intervalsByMode.keys.sorted() + timing.intervalsByPeriod.keys.sorted() {
+            guard let samples = timing.intervalsByMode[mode] ?? timing.intervalsByPeriod[mode], !samples.isEmpty else { continue }
+            let count = Double(samples.count)
+            let requested = samples.reduce(0) { $0 + $1.requested } / count
+            let actual = samples.reduce(0) { $0 + $1.actual } / count
+            let longest = samples.map(\.actual).max() ?? 0
+            lines.append("\(mode) · next likely automatic start (\(samples.count)): requested \(seconds(requested)), observed \(seconds(actual)) average; longest \(seconds(longest))")
+        }
+        let coverage = WidgetRefreshHealth.Coverage(records, now: now)
+        if let fraction = coverage.usable {
+            lines.append("Estimated guidance coverage: \(fraction.formatted(.percent.precision(.fractionLength(1)))); time after recommendation expiry: \(seconds(coverage.expired))")
+        }
+        lines.append("Background schedule checks by service day: \(coverage.verified) verified, \(coverage.failed) failed, \(coverage.pending) pending, \(coverage.superseded) superseded, \(coverage.interrupted) possibly interrupted")
+        lines.append("App and widget activity | Last 7 days")
+        for event in timing.activities.reversed() {
+            var detail = "\(stamp(event.start)) | \(event.kind) | \(event.source ?? "") | Build: \(event.build ?? "unknown")"
+            detail += transferDetail(event)
+            if let observed = event.observed {
+                detail += " | Observation to request: \(seconds(event.start.timeIntervalSince(observed)))"
+                if let prepared = home.compactMap({ row -> Date? in
+                    guard row.start >= event.start, row.build == event.build,
+                          timing.evidence[row.id]?.id == event.id else { return nil }
+                    return row.finished
+                }).min() { detail += " | Observation to preparation: \(seconds(prepared.timeIntervalSince(observed)))" }
+            }
+            lines.append(detail)
+        }
+        lines += ["", "Refresh Timing | Last 24 hours",
+                  "Requested: \(timing.requested); next runs observed: \(timing.observed)",
+                  "Delays exclude early runs and runs following a recorded action. iOS does not confirm triggers or redraws."]
+        let delays = timing.delays
+        if let longest = delays.max() {
+            lines.append("Average delay: \(seconds(delays.reduce(0, +) / Double(delays.count))); longest: \(seconds(longest)); within 5 minutes: \(percent(delays.filter { $0 <= 300 }.count, of: delays.count))")
+        } else {
+            lines.append("No comparable runs yet.")
+        }
+        if let target = timing.pending {
+            lines.append("Next requested: \(stamp(target))" + (target < now ? " (overdue by \(seconds(now.timeIntervalSince(target))))" : ""))
+        }
+        lines += ["", "Reachability gaps | Last 24 hours (estimated from prepared timelines)"]
+        if gaps.isEmpty && !home.contains(where: { $0.finished != nil && $0.projectedGaps != nil }) {
+            lines.append("Waiting for a Home Screen timeline.")
+        } else {
+            lines.append("Gaps: \(gaps.count); time without guidance: \(seconds(gaps.reduce(0) { $0 + $1.duration })); longest: \(seconds(gaps.map(\.duration).max() ?? 0))")
+            for gap in gaps.reversed() {
+                lines.append("\(stamp(gap.start)) to \(stamp(gap.end)) | \(seconds(gap.duration))")
+            }
+        }
+        lines += ["", "Today's schedule", "Schedule check: " + state, "Last verified: " + (verified.map(stamp) ?? "Not verified"),
+                  "Cache age: " + (verified.map { seconds(now.timeIntervalSince($0)) } ?? "Unknown")]
+        if verified.map({ now.timeIntervalSince($0) >= SpecialScheduleSnapshot.widgetWarningAge }) ?? true {
+            lines.append("Schedule not verified in the last hour")
+        }
+        lines += ["", "Travel estimates | Last 24 hours",
+                  "Fresh location fixes: \(day.filter { $0.gps == "Fresh" }.count)",
+                  "Completed Maps requests: \(maps.count); saved: \(saved); save rate: \(percent(saved, of: maps.count))",
+                  "Timelines using cached Maps: \(home.filter(\.cached).count); reachability unavailable: \(home.filter { $0.statuses == 0 }.count)",
+                  "", "Refresh history | Last 7 days (\(runs.count))"]
+        for run in runs {
+            var fields = [stamp(run.start), run.kind, "Location: \(run.gps)",
+                          "Maps: \(run.maps.isEmpty ? "No recorded result" : run.maps.joined(separator: ", "))"]
+            fields.append("Build: \(run.build ?? "unknown")")
+            if let trigger = timing.triggers[run.id] { fields.append(trigger.rawValue) }
+            if let mode = run.travelMode { fields.append("Mode: \(mode)") }
+            if let events = timing.overlaps[run.id] {
+                fields.append("Other possible sources: " + events.dropFirst().map { "\($0.kind) at \(stamp($0.start))" }.joined(separator: ", "))
+            }
+            if let event = timing.evidence[run.id] {
+                fields.append("Preceding event: \(stamp(event.start)) \(event.kind) \(event.source ?? "")")
+            }
+            if let stage = run.stage { fields.append("Stage: \(stage)") }
+            if let summary = run.operationSummary { fields.append(summary) }
+            if let reason = run.reloadReason { fields.append("Next request reason: \(reason)") }
+            if let accuracy = run.accuracy { fields.append("Accuracy: \(accuracy.formatted()) m") }
+            if let match = timing.observations[run.id] {
+                fields += ["Requested for: \(stamp(match.target))", "Offset (negative = early): \(seconds(match.offset))",
+                           "Widget action recorded: \(match.action)", "Gap before start: \(seconds(match.gap))"]
+            }
+            if let end = run.finished {
+                fields.append("Duration: \(seconds(end.timeIntervalSince(run.start)))")
+                if let time = run.estimateTime { fields.append("Estimate age: \(seconds(end.timeIntervalSince(time)))") }
+            } else {
+                fields.append(run.incompleteStatus(in: runs, at: now))
+            }
+            if let source = run.source { fields.append("Guidance: \(source)") }
+            if let reason = run.stationaryReason {
+                fields += ["Stationary assessment: \(reason)", "Speed: \(run.speedText)"]
+            }
+            if let expiry = run.displayExpiry { fields.append("Reachability expires: \(stamp(expiry))") }
+            if let count = run.statuses { fields.append("Departures with guidance: \(count)") }
+            if let detail = recommendationDetail(run, stamp: stamp) { fields.append(detail) }
+            if let next = run.next { fields.append("Next requested: \(stamp(next))") }
+            lines.append(fields.joined(separator: " | "))
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private func timingSection(_ timing: WidgetRefreshHealth.Timing) -> some View {
+        let delays = timing.delays
+        return PATCOBrandedSection("Refresh Timing · Last 24 hours") {
+            LabeledContent("Refreshes requested", value: String(timing.requested))
+            LabeledContent("Next runs observed", value: String(timing.observed))
+            if let longest = delays.max() {
+                LabeledContent("Average delay", value: duration(delays.reduce(0, +) / Double(delays.count)))
+                LabeledContent("Longest delay", value: duration(longest))
+                let fraction = Double(delays.filter { $0 <= 300 }.count) / Double(delays.count)
+                LabeledContent("Within 5 minutes", value: fraction.formatted(.percent.precision(.fractionLength(0))))
+            } else {
+                Text("No comparable runs yet.").foregroundStyle(.secondary)
+            }
+            if let target = timing.pending {
+                LabeledContent("Next requested", value: stamp(target))
+                if target < now {
+                    Text("No new run recorded \(duration(now.timeIntervalSince(target))) after the requested time.")
+                        .font(.footnote)
+                }
+            }
+            Text("Each request is compared with the next Home Screen run. Delay statistics exclude early runs and runs following a recorded widget action. iOS doesn’t identify the trigger.")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    private func timingLabel(_ match: WidgetRefreshHealth.Timing.Observation) -> some View {
+        let seconds = match.offset
+        let color: Color = match.action || seconds < 0 ? .gray :
+            (seconds <= 120 ? .green : seconds <= 300 ? .yellow : .red)
+        let label = seconds < 0 ? "\(duration(-seconds)) early" :
+            (seconds < 1 ? "On time" : "\(duration(seconds)) late")
+        return HStack(spacing: 5) {
+            Circle().fill(color).frame(width: 8, height: 8)
+            Text(match.action ? "\(label) · Widget action recorded" : label)
+        }.font(.footnote)
+    }
+
+    private func details(_ run: Run, timing: WidgetRefreshHealth.Timing.Observation?) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text("Build: \(run.build ?? "unknown")")
+            if let stage = run.stage { Text("Stage: \(stage)") }
+            if let summary = run.operationSummary { Text(summary) }
+            if let reason = run.reloadReason { Text("Next request reason: \(reason)") }
+            if let accuracy = run.accuracy { Text("Accuracy: \(accuracy.formatted()) m") }
+            if let timing {
+                Text("Previous run: \(stamp(timing.previous))")
+                Text("Requested for: \(stamp(timing.target))")
+                Text("Actual start: \(stamp(timing.start))")
+                if timing.gap > 0 { Text("Gap before start: \(duration(timing.gap))") }
+            }
+            if let end = run.finished {
+                Text("Duration: \(duration(end.timeIntervalSince(run.start)))")
+                Text("Location: \(run.gps)")
+                Text("Maps: \(run.maps.isEmpty ? "No request" : run.maps.joined(separator: ", "))")
+                if let source = run.source { Text("Guidance: \(source)") }
+                if let reason = run.stationaryReason {
+                    Text("Stationary assessment: \(reason)")
+                    Text("Speed: \(run.speedText)")
+                }
+                if let expiry = run.displayExpiry { Text("Reachability expires: \(stamp(expiry))") }
+                if let time = run.estimateTime {
+                    Text("Estimate age at completion: \(duration(end.timeIntervalSince(time)))")
+                }
+                if let count = run.statuses { Text("Departures with guidance: \(count)") }
+                if let detail = Self.recommendationDetail(run, stamp: stamp) { Text(detail) }
+                if let next = run.next { Text("Next requested: \(stamp(next))") }
+            } else {
+                Text("Run in progress or interrupted.")
+            }
+        }.font(.footnote)
+    }
+}
+
+private struct DiagnosticExport: Transferable {
+    let events: [SharedWidgetDiagnostics.Event]
+
+    static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(exportedContentType: .utf8PlainText) { snapshot in
+            await Task.detached(priority: .userInitiated) {
+                var data = Data()
+                for event in snapshot.events {
+                    if !data.isEmpty { data.append(10) }
+                    data.append(contentsOf: event.exportLine.utf8)
+                }
+                return data
+            }.value
         }
     }
 }
@@ -1269,6 +2129,9 @@ private struct WidgetDiagnosticsView: View {
 
     @State private var events: [SharedWidgetDiagnostics.Event] = []
     @State private var activityFilter: ActivityFilter = .widget
+    @State private var reloadID = UUID()
+    @State private var loading = true
+    @State private var rowLimit = 50
 
     private var visibleEvents: [SharedWidgetDiagnostics.Event] {
         if isArrivalLog { return events }
@@ -1283,8 +2146,8 @@ private struct WidgetDiagnosticsView: View {
 
     var body: some View {
         List {
-            Section {
-                Text(isArrivalLog ? "Up to 1,500 events are stored on this device. Coordinates are recorded only while trip tracking is active. Shared exports include this location history, station names, and trip times." : "Each widget row is one attempt. Timeline prepared means the extension built new entries, not that iOS displayed them immediately. Next requested is not a guaranteed run time.")
+            PATCOBrandedSection {
+                Text(isArrivalLog ? "Up to 1,700 events are stored on this device. Coordinates are recorded only while trip tracking is active. Shared exports include this location history, station names, trip times, and Bluetooth device identifiers, names and advertising data collected during tracking." : "Each widget row is one attempt. Timeline prepared means the extension built new entries, not that iOS displayed them immediately. Next requested is not a guaranteed run time.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -1292,29 +2155,36 @@ private struct WidgetDiagnosticsView: View {
             if !isArrivalLog {
                 Section {
                     Toggle("Widget reachability", isOn: $widgetReachabilityEnabled)
+                        .modifier(PATCOActionRow())
                         .tint(Color.patcoAccent)
                         .onChange(of: widgetReachabilityEnabled) { _, _ in
-                            WidgetCenter.shared.reloadAllTimelines()
+                            DestinationRegionMonitor.shared.start()
+                            if !widgetReachabilityEnabled { WidgetCommutePattern.clear() }
+                            WidgetRefreshHealth.recordReload("Widget reachability changed")
+                            InstalledWidgets.reload()
                         }
                 } header: {
-                    Text("Widget settings")
+                    Text("Widget settings").foregroundStyle(Color.patcoGold).textCase(nil)
                 } footer: {
-                    Text("Use your location to show which trains you can catch in widgets. May increase battery use.")
+                    Text("Use your location so widgets can show which trains you can make. May increase battery use.").foregroundStyle(.white)
                 }
-              Picker("Activity", selection: $activityFilter) {
-                ForEach(ActivityFilter.allCases) { filter in
-                    Text(filter.rawValue).tag(filter)
+                Picker("Activity", selection: $activityFilter) {
+                    ForEach(ActivityFilter.allCases) { filter in
+                        Text(filter.rawValue).tag(filter)
+                    }
                 }
-            }
-            .pickerStyle(.segmented)
+                .pickerStyle(.segmented)
+                .modifier(PATCOActionRow())
             }
 
-            Section("Recent activity") {
-                if visibleEvents.isEmpty {
-                    Text("No \(activityFilter.rawValue.lowercased()) activity recorded yet.")
+            PATCOBrandedSection("Recent activity") {
+                if loading && events.isEmpty {
+                    ProgressView("Loading activity…")
+                } else if visibleEvents.isEmpty {
+                    Text(isArrivalLog ? "No arrival activity recorded yet." : "No \(activityFilter.rawValue.lowercased()) activity recorded yet.")
                         .foregroundStyle(.secondary)
                 } else {
-                    ForEach(visibleEvents) { event in
+                    ForEach(visibleEvents.prefix(isArrivalLog ? rowLimit : visibleEvents.count)) { event in
                         VStack(alignment: .leading, spacing: 3) {
                             Text(event.title)
                                 .font(.subheadline.weight(.semibold))
@@ -1327,42 +2197,68 @@ private struct WidgetDiagnosticsView: View {
                         }
                         .padding(.vertical, 3)
                     }
+                    if isArrivalLog && rowLimit < events.count {
+                        Button("Show older activity") { rowLimit += 50 }
+                    }
                 }
             }
 
             if !events.isEmpty {
-                Section {
+                PATCOBrandedSection {
                     Button("Clear diagnostics", role: .destructive) {
-                        if isArrivalLog { ArrivalDiagnostics.clear() }
-                        else { SharedWidgetDiagnostics.clear() }
-                        reload()
+                        if isArrivalLog {
+                            #if PATCO_BLUETOOTH_ENABLED
+                            StationLearningLog.shared.clear()
+                            #endif
+                            ArrivalDiagnostics.clear()
+                        }
+                        else {
+                            SharedWidgetDiagnostics.clear()
+                            WidgetRefreshHealth.clear()
+                        }
+                        events = []
+                        rowLimit = 50
                     }
+                    .disabled(loading)
                 }
             }
         }
         .navigationTitle(isArrivalLog ? "Arrival Diagnostics" : "Widget Diagnostics")
-        .navigationBarTitleDisplayMode(.inline)
+        .scrollContentBackground(.hidden)
+        .modifier(PATCOBrandedTabSurface())
         .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    ShareLink(item: visibleEvents.map(\.exportLine).joined(separator: "\n")) {
+                    ShareLink(item: DiagnosticExport(events: visibleEvents),
+                              preview: SharePreview(isArrivalLog ? "Arrival Diagnostics" : "Widget Diagnostics")) {
                         Image(systemName: "square.and.arrow.up")
                     }
+                    .disabled(loading || visibleEvents.isEmpty)
+                    .buttonStyle(PATCOToolbarButtonStyle())
                     .accessibilityLabel(isArrivalLog ? "Share arrival diagnostics" : "Share widget diagnostics")
-                }
+                }.patcoFlatToolbar()
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
-                    reload()
+                    loading = true
+                    reloadID = UUID()
                 } label: {
                     Image(systemName: "arrow.clockwise")
                 }
+                .disabled(loading)
+                .buttonStyle(PATCOToolbarButtonStyle())
                 .accessibilityLabel(isArrivalLog ? "Refresh arrival diagnostics" : "Refresh widget diagnostics")
-            }
+            }.patcoFlatToolbar()
         }
-        .onAppear(perform: reload)
-    }
-
-    private func reload() {
-        events = isArrivalLog ? ArrivalDiagnostics.events : SharedWidgetDiagnostics.events
+        .task(id: reloadID) {
+            loading = true
+            let snapshot = await Task.detached(priority: .userInitiated) { [isArrivalLog] in
+                guard isArrivalLog else { return SharedWidgetDiagnostics.events }
+                let history = ArrivalDiagnostics.events
+                return FranklinCoverage.reports(history) + history
+            }.value
+            guard !Task.isCancelled else { return }
+            events = snapshot
+            loading = false
+        }
     }
 }
 
@@ -1432,14 +2328,15 @@ private struct PrivacyPolicyView: View {
                         loadState = .loading
                         Task { await loadPolicy() }
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Color.patcoAccent)
+                    .buttonStyle(PATCOPrimaryButtonStyle())
 
                     Link("View on GitHub", destination: githubPolicyURL)
                 }
             }
         }
-        .background(Color.patcoRow.ignoresSafeArea())
+        .patcoBrandedPanel()
+        .padding(.vertical, 16)
+        .modifier(PATCOBrandedTabSurface())
         .navigationTitle("Privacy Policy")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
@@ -1555,7 +2452,9 @@ private struct OpenSourceLicenseView: View {
             .padding(.horizontal, 24)
             .padding(.vertical, 28)
         }
-        .background(Color.patcoRow.ignoresSafeArea())
+        .patcoBrandedPanel()
+        .padding(.vertical, 16)
+        .modifier(PATCOBrandedTabSurface())
         .navigationTitle("Open Source Software")
         .navigationBarTitleDisplayMode(.inline)
     }

@@ -23,6 +23,11 @@ The Information sheet should also clarify:
 
 - `Departures, widgets, and Lock Screen views show scheduled times only. They do not reflect real-time train movement.`
 - Driving reachability estimates include an additional parking-lot-to-platform access buffer.
+- Saved-route editors offer total `Time at station` separately for driving (default 3 minutes) and walking (default 2 minutes), adjustable from 0 through 30 minutes. These values replace, rather than add to, the standard allowance. Preferences are scoped to the exact origin/destination direction and shared with app, widgets, and Siri catch calculations. Leave-by deadlines and station-arrival deadlines use the same total; estimated travel duration and scheduled train times do not change. Old routes and unsaved/deleted routes retain standard defaults. Saving or deleting preferences requests widget reloads; iOS controls delivery timing.
+- Before the selected train departs, Departure Details shows a compact `Next train` row with the next non-removed scheduled departure on the same origin/destination route, its scheduled arrival, and the arrival-time difference. No expandable next-train details are shown. Use the loaded schedule including special schedules, with next-day time labels when needed. The comparison is informational: it never changes the immutable selected departure or active tracking session. Only explicit user selection/change-departure actions select another train.
+- The pre-trip summary uses consistent label/time rows with right-aligned, semibold title3 times: `Leave by`, `At [origin] by`, `Train departs`, `Arrives at destination`, and the next train's departure/arrival. Only the leave-by time is accented in the pre-trip summary. The station deadline is tied to the leave-by plan. Travel duration and station allowance share one secondary line; zero allowance explicitly says `No extra time at station`. There is no redundant selected-train heading. Dividers separate travel, selected train, next train, and trip tracking. Accessibility text sizes stack paired values vertically; timing and catchability calculations are unchanged.
+- Departure selection is scoped to the open detail sheet; do not persist a general selected train, show a Selected label/outline, or retain past rows solely because they were opened. Remove legacy `selectedDeparture.v1` storage on initialization. Enabled reminders and active tracking independently retain their associated train data. Browsing another departure or dismissing its details does not cancel already enabled reminders or switch active tracking. An `Active trip` shortcut appears only while trip tracking is active, not for a schedule-only Live Activity.
+- Departure Details includes collapsed `Reminders` with optional `Time to leave` and `Scheduled departure` toggles, both initially off. Enabled reminders expose independent one-minute steppers from zero to 15 minutes before their deadlines, defaulting to five. Zero says `At leave-by time` or `At scheduled departure`. Display the actual scheduled notification time and remember each kind's successfully saved preference without automatically enabling a new train's reminders. Enabling confirms the exact time; if the preferred advance time has passed but the deadline is still future, offer the deadline itself in that confirmation. Adjustments replace the existing notification only on success; past-time or failed adjustments retain the previous plan. Leave reminders require available catch guidance and capture the current estimate, including saved-route station allowance; lead-time adjustments preserve that estimate and do not alter station allowance. Permission is requested only on explicit reminder confirmation and only when undetermined. Denied permission shows Settings guidance. Browsing another train preserves existing reminders; enabling a reminder of the same kind for another train replaces that kind's previous notification. Cancel reminders explicitly or when their tracked trip ends. Reminder toggles reflect successfully scheduled future plans; expired reminder times cannot be enabled. These identifiers are independent of last-train-home reminders. Legacy saved plans without lead-time metadata retain five minutes.
 - Users can add a Siri phrase through Shortcuts for actions like asking for the next PATCO trains.
 - The active base GTFS feed's final valid service date.
 - The app's privacy behavior and a link to the privacy policy.
@@ -54,6 +59,17 @@ Visible app name:
 
 Release status:
 
+- Version 1.5 schedule/estimate safeguards validate PDF seconds and second-level chronology, reject zero-duration journeys, and retain the existing direction/station-layout validation and per-date cache recovery. Walking refresh failures retain existing estimates without changing their age; delayed walking responses use request-start time and must still pass current validity checks before publishing. No arbitrary minimum service count is imposed on legitimate reduced-service schedules.
+
+- Version 1.5 centralizes station-access allowances for app and widget: provisional one-minute boarding allowance plus one minute walking access or two minutes driving/parking access (unchanged totals of two/three minutes). Five spare minutes beyond that allowance are required for comfortable catchability. These are not station-specific calibrated measurements. Regression coverage compares shared snapshot departures, leave-by times and catch thresholds across modes/directions and tests recovery after repeated refresh timeouts. Physical widget redraw and station-access calibration remain device/field checks.
+
+- In 1.5, only directly observed stations receive stop-list/map checkmarks. A later Bluetooth or GPS detection never backfills earlier stops. Direct Bluetooth detections use teal checkmark circles without a separate Bluetooth label and remain scoped to the tracked session. With gaps or Bluetooth proximity marks, the count says `stops not detected`, not an inferred remaining count. Previously saved inferred Bluetooth departures are ignored. ETA calculations remain separate from stop marking.
+
+- Apple approved version 1.5 as reported by the app owner. The release baseline is `1.5.0 (251)` on `version-1.5`, tagged `v1.5.0`. Build 251 was uploaded December 17, 2026. Approval does not confirm public availability. Pass `CURRENT_PROJECT_VERSION=251` when reproducing the archive; the project defaults are not the distribution build number.
+- Build 247 passed 345 regression and 70 simulator UI tests. The optional raw Bluetooth survey replay was skipped. Builds 248-251 were archived and uploaded without subsequent tests. Repeat regression, UI and physical-device checks before release, including offline widgets, background tracking, false positives and Franklin Square in both directions.
+- The bundled PATCO GTFS feed is version 23 (November 30, 2026 through December 31, 2027), 14 stations and 641 trips. The app and widget bundle the same generated JSON. Special schedules remain separately verified.
+- Bluetooth is optional. Only explicit tracking may trigger the initial permission prompt. Restored sessions and surveys do not request it. A denied user can enable access in Settings. A Live Activity is not required. See Trip Tracking Guidance for observation, learning and promotion rules.
+
 - Apple approved `1.2.0 (3)` on October 2, 2026, as reported by the app owner. Approval does not by itself confirm that the version is publicly available.
 - The `version-1.2` release baseline was merged into `main` through GitHub PR #2. Preserve that branch at version `1.2.0`, build `3`.
 - Apple approved and publicly released version `1.3`, as confirmed by the app owner. The release configuration is `1.3.0 (4)` on `version-1.3`.
@@ -63,17 +79,29 @@ Release status:
 
 Current marketing version:
 
-- `1.4.0` on the development branch; the current App Store release remains `1.3`.
-- Show the marketing version in the Information sheet as `Version 1.4.0`; do not expose the internal build number in that label.
+- `1.5.0` on the approved release branch `version-1.5`.
+- Show the marketing version from the app bundle in the Information sheet without the internal build number.
 
 Main screen title:
 
 - `Next PATCO Train`
 - Place the schedule date selector directly below the title. Use a prominent single-line control with the selected date, calendar icon, and disclosure indicator so it is clearly discoverable as the primary schedule filter without crowding the navigation title. Align the selector to the title's visual width.
+- The date sheet defaults to Departures, preserving calendar-based browsing. Arrive by shows the route and compact Date and Arrive by controls. Find trains replaces the form with results showing the target date/time, Edit, recommended train, and expandable earlier train. Leave-by guidance stays in Departure Details. Exclude passed and removed departures and support overnight trips. Check special schedules using an isolated snapshot without changing the main date or active trip. Show verification warnings and an explicit no-match state. View departure opens details without enabling tracking or reminders. The deadline is at the destination station.
+- Opening a departure from Arrive by, Trains after a time, or either round-trip leg keeps the planner open underneath it. Closing details returns to the same results or selected legs without changing the main Departures route.
+- The departure date picker, trip planning sheets, and Departure Details use the same warm neutral background (#FBF8F3). Preserve white content rows, existing brand colors, and the native tab bar.
 
 Widget display name:
 
 - `Next PATCO Train`
+
+## Version 1.5 Rider Experience
+
+- Tabs: Departures, Trip Planning, Information and Safety. Trip Planning includes arrive-by, depart-after, round-trip and late-night options without changing the main route just by browsing.
+- Keep upcoming departures visible even if unreachable. Do not collapse earlier trains. Show the station arrival estimate beside Car/Walk when it fits, otherwise use the full width below. Distinguish confirmed station presence from unavailable guidance. Preserve valid estimates during refresh without extending their confidence window.
+- Separate the next stop from the destination arrival in the active trip summary. Use "On time" for matching arrival times. The expanded route map can display estimated speed; remove stale readings.
+- Safety puts emergency and transit police calls first. Under "What to tell dispatch", show estimated or timestamped last-known location, with direction and next stop on separate indented bullets when available. Do not display coordinates or infer a current position from stale evidence. Fall back to asking for the station or next stop. Include Look Up Speak Up, station and onboard guidance, expandable safety photos and the offline safety brochure.
+- Home Screen guidance expires after three minutes. Keep scheduled departures visible, remove reachability colors and leave-by advice, and prompt for a manual refresh. Background refresh is opportunistic. Use a centered at-station message and distinguish location failures from stale guidance. Lock Screen presentation remains separate.
+- Diagnostic collection is opt-in by category and defaults off. Turning it off does not disable local station learning. Keep diagnostics, station-learning exports and user-started surveys distinct.
 
 ## Core User Flow
 
@@ -181,7 +209,8 @@ Each row should show:
 - When an upcoming departure is on a later service day, place its `Tomorrow` or weekday marker on a compact line beneath the timing row rather than compressing the departure, arrival, and countdown values.
 - Reachability badge when relevant for departures within the next hour; do not repeat an `At station` badge on every row because that state is presented once above the list. Every `Likely to make this train` or `Timing is tight` departure in that decision window includes leave-by guidance, for example `Likely to make this train · Leave by 8:45 PM`, so riders can compare their options. Later departures show schedule information only because travel conditions may change.
 - When a departure cannot be caught, use a concrete timing explanation such as `You'd miss this train by about 4 mins` instead of a generic unavailable or too-late label.
-- For today's route, retain the rest of the service-day schedule. Separate departures more than one hour away with a `Later departures` divider. Reachability and leave-by guidance are limited to the next hour because travel conditions may change; later rows show schedule information only. Keep missed-train badges visually quieter than reachable green and yellow guidance. Give the first likely-to-make-this-train badge the strongest green treatment, with later likely options shown in a lighter green.
+- For today's route, retain the rest of the service-day schedule. Separate departures more than one hour away with a `Later departures` divider. Reachability and leave-by guidance are limited to the next hour because travel conditions may change; later rows show schedule information only. Keep missed-train badges visually quieter than reachable green and yellow guidance.
+- In build 251, every departure rated likely to catch on the main Departures screen shows a green leave-by or countdown badge. Only the first such departure has a green vertical bar and larger badge. This presentation change does not affect widget behavior, GPS accuracy requirements, or confidence thresholds.
 - Show no per-row special-schedule note when the departure matches the base feed; the schedule-level banner already identifies the applied special schedule.
 - For departures that differ from the base feed, show a muted note distinct from reachability badges:
   - `Adjusted from 7:52 PM` for a nearby, one-to-one match with a base-feed departure
@@ -425,6 +454,9 @@ X/Twitter:
 
 Widget diagnostics:
 
+- Arrival activity includes structured Bluetooth scan IDs, permission/radio state, foreground/background lifecycle, GPS age/accuracy at handoffs, actual callbacks, fingerprint match method, and accepted/ignored decision reasons. Repeated packet logs are throttled while outcome counters retain received callbacks. Trip summaries separate directly GPS-detected, Bluetooth-detected, and undetected stations without backfilling; counters cover the current observer run, not time suspended or force-quit. Retain up to 1,700 arrival events, reserving 200 for Bluetooth samples so noise cannot evict transitions and summaries. Exports remain user-initiated.
+- When Bluetooth diagnostics are enabled, active tracking samples candidate devices from the existing service-filtered scan. These raw diagnostic samples are separate from on-device learning. No extra scan or permission request is introduced. Candidate events include device ID, bounded advertised name, service UUIDs, manufacturer bytes (up to 512 bytes, base64), signal strength, first/latest observation times and counts, plus journey and scan context. Recognizable phones, tablets, audio accessories, keyboards and mice are excluded by name; unnamed devices cannot be reliably classified. Keep at most 256 candidate devices per monitoring run, log unchanged devices at most every 30 seconds (changed advertising metadata at most every 5 seconds), and share the 200-event Bluetooth sample retention budget. This is sampled discovery evidence, not a complete survey. Candidates never assign stations, infer stops, or establish arrival/departure; station association requires subsequent validation. The export notice discloses Bluetooth identifiers and advertising data.
+
 - The same five-tap Information-header gesture reveals an arrival activity link. Keep a separate, persistent, local rolling log of the latest 500 arrival/location events, with refresh, clear, and text sharing controls. Record reading age and accuracy, nearest station and distance, confirmed detected station, route origin/destination, exact arrival-gate decision, location failures, and successful reversal. Do not log raw coordinates; station names and distances can still reveal travel patterns.
 
 - The Information screen links to a local-only Widget Diagnostics view with Widget, App, and All filters, defaulting to Widget. Hide the diagnostics card from the normal Information screen and reveal it only after a special five-tap gesture on the app identity header. Retain the last 100 widget events and last 100 app events independently in the shared App Group, with refresh, clear, and an export icon sharing the current filtered log.
@@ -473,8 +505,9 @@ Widget departure styling:
 
 - Use reachability colors on departure times where possible.
 - Widget reachability is approximate and can only update when the widget timeline/location snapshot updates.
+- With a current catch estimate, small and medium Home Screen widgets show a consecutive window containing the first reachable train and its immediately preceding train when space permits. Otherwise, show the first upcoming scheduled trains. The main Home Screen widget tap opens the app's current Departures screen even during special schedules.
 - Do not show widget countdown/time-until-departure labels because WidgetKit cannot keep them precisely current without battery-heavy timeline churn.
-- Keep each departure on a single compact row. Do not add `Tomorrow` or weekday labels beneath widget departure times because the extra line can overflow compact and medium widgets; widgets always list the next upcoming departures in chronological order.
+- Keep each departure on a single compact row in chronological order within the visible window. Do not add `Tomorrow` or weekday labels beneath widget departure times because the extra line can overflow compact and medium widgets.
 - Show scheduled departure time and arrival details instead.
 - Small widgets should show the arrival time without the `Arrives` label to avoid clipped destination text.
 - Do not show route duration in widgets.
@@ -510,7 +543,7 @@ Purpose:
 
 Start points:
 
-- Departure detail sheet: `Show on Lock Screen`
+- Departure detail sheet: `Show departure on Lock Screen`; distinct from the Lock Screen widget, which shows upcoming trains.
 
 Before scheduled departure:
 
@@ -724,7 +757,7 @@ Current filename convention:
 - Prioritize the special-schedule PDF compatibility fix affecting 1.3 and earlier, with per-day failure isolation, cache recovery, and actionable diagnostics.
 - Keep 1.3 metadata and screenshots unchanged as historical assets. Release metadata and screenshots are under `AppStoreData/Version-1.4.0`.
 - Include refreshed station information, feedback, last-train planning/reminders, trip presentation, and widget refresh reliability. Required-upgrade policy is channel-specific and currently disabled for both App Store and TestFlight; publishing source does not enable enforcement.
-- Bluetooth station detection and survey code are retained for a later release, but are unavailable in 1.4. Do not define `PATCO_BLUETOOTH_ENABLED`: exclude CoreBluetooth API usage at compile time, hide Bluetooth UI, and never request Bluetooth permission, including when tracking starts. Future survey work retains the 50,000-event capture limit.
+- Bluetooth station detection and survey code are retained for a later release, but are unavailable in 1.4. Do not define `PATCO_BLUETOOTH_ENABLED`: exclude CoreBluetooth API usage at compile time, hide Bluetooth UI, and never request Bluetooth permission, including when tracking starts. In 1.5, the survey capture limit is 250,000 events.
 - Public release is confirmed by the app owner on December 3, 2026. Apple approval does not establish completion of every local QA checklist item.
 
 ### 1.4 Widget Interaction and Verification
@@ -743,7 +776,7 @@ Current filename convention:
 
 - During active tracking, automatically frame the train and nearby stops rather than the entire route. Include the adjacent passed and upcoming stations, display their names, and enlarge station markers. Manual pan/zoom pauses camera following; the `Follow train` icon restores it. Untracked trips retain the route overview.
 - Keep pre-trip guidance compact: one leave-by/travel-duration line, with the detailed timing breakdown in a collapsed `Travel details` disclosure. During travel, show next-stop and estimate context within the time summary instead of adding another status section.
-- Use a `Track trip progress` toggle and a separate `Show on Lock Screen` toggle. Keep their position stable through tracking changes and large-text layouts.
+- Use a `Track trip progress` toggle and a separate `Show departure on Lock Screen` toggle. After scheduled departure, show `Waiting for departure` until there is evidence of progress beyond the origin. The timetable by itself does not switch the layout to on-board.
 - Present `Estimated arrival` and `Scheduled arrival` as aligned, readable rows rather than a giant estimate and small comparison text. Keep the selected-train context explicit; when tracking a different train, do not label a mismatch with that selected timetable as evidence of actual early/late operation.
 - Label speed as estimated and withhold speed, including stopped status, before evidence indicates departure from the origin. Prevent user-location and train annotations from obscuring each other.
 - Provide explicit `Track this trip` and `Stop tracking` actions independent of the `Show on Lock Screen` toggle. Tracking does not require Live Activities to be enabled. Hiding the Lock Screen display retains trip progress; stopping tracking cancels the session and removes its Live Activity without reversing the route.
@@ -875,6 +908,25 @@ The warning below has appeared during development and can be harmless if the bui
 ```text
 IDERunDestination: Supported platforms for the buildables in the current scheme is empty.
 ```
+
+## Trip Tracking Guidance (1.5)
+
+- Eight built-in signatures cover Broadway, City Hall, Franklin Square, 8th and Market, 9/10th and Locust, 12/13th and Locust (two), and 15/16th and Locust. The baseline is retained independently of learned records.
+- Bluetooth proximity marks remain distinct from confirmed arrivals. Detecting a later station, radio silence, a schedule time, or app backgrounding never marks an earlier stop or creates a departure. No Bluetooth departure signatures are validated by the supplied surveys; GPS-observed departures remain available. This supersedes earlier inferred-pass stop presentation in both the map and stop list, without changing the core location-based ETA model.
+- For built-in signatures only, one matching reading can mark proximity. Match full manufacturer payloads or registered identifiers; reject conflicting identities. A scan-session association may handle a later packet missing its payload. Names, prefixes and service UUIDs alone never establish a station.
+- Use the existing service-filtered Bluetooth central scan during active trips with underground stops, when GPS is unavailable or near an underground station on the route (within 300 m after departure). Recheck eligibility on callbacks. Background delivery is not guaranteed.
+
+### Underground learning and promotion
+
+- Discovery runs independently of diagnostics without additional scans. Keep bounded local summaries (up to 64 rides and 64 signal hashes per ride, 30-day evaluation window). Other manufacturer formats are review-only. Timetable windows and partial observations do not qualify as station evidence.
+- Learn only surveyed-format signals from the same radio with valid RSSI of at least -75 dBm, at least three accepted readings spanning six seconds, and successive accepted readings two to six seconds apart. Keep existing precise GPS and original independent Bluetooth anchor checks. Direct learning can assist provisionally on the second independently anchored trip and uses two prior qualifying trips for trust.
+- For a missed stop, require two original full-fingerprint marks in route order, 30-600 seconds apart, with exactly one physically adjacent underground stop between them. Require a distinct candidate radio, more than eight seconds of separation from each endpoint, and a qualifying burst midpoint between 20% and 80% of the segment. Retained timing fractions must agree within 15 percentage points.
+- Require two distinct qualifying rides in the same direction on different local days at least 12 hours apart. Exclude the current trip from promotion. Older sightings lacking complete evidence do not qualify retroactively. Never chain learned signals to validate neighboring stops.
+- Build 250 restricts promoted matches to the physically adjacent next station after the furthest confirmed GPS or Bluetooth stop on the active route. Do not advance from schedule alone. Reject traveling signals and quarantine conflicting associations. Two independent timing conflicts clear promotion evidence for that direction; require two fresh qualifying trips to regain trust. The existing timing consistency veto remains in effect.
+- Diagnostics > Bluetooth Station Learning exports a version 4 JSON report even with zero learned records. Include built-in reliability by direction, discovery observations, qualifying counts, promotions and timing demotions. Exclude raw device IDs, trip identifiers and coordinates from this report. Verify promotion and demotion on a real trip before relying on them.
+
+- Starting tracking does not show a "During your trip" explanation or require acknowledgment. Tracking behavior and required permission prompts remain unchanged.
+- Returning to active trip details does not show a "Tracking resumed" message.
 
 ## Non-Goals
 

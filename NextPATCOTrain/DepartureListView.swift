@@ -2,12 +2,30 @@ import SwiftUI
 
 struct DepartureRow: View {
     let departure: Departure
+    let lineStations: [Station]
     let catchStatus: TrainCatchStatus?
     let hidesDayLabel: Bool
     let showsCountdown: Bool
-    let showsLeaveCountdown: Bool
     let isPrimaryLikelyDeparture: Bool
+    let now: Date
     let onSelect: () -> Void
+
+    private var skippedStationNote: String? {
+        guard departure.isSpecialSchedule, !departure.isRemovedBySpecialSchedule,
+              let origin = lineStations.firstIndex(where: { $0.id == departure.origin.id }),
+              let destination = lineStations.firstIndex(where: { $0.id == departure.destination.id }),
+              abs(destination - origin) > 1 else { return nil }
+        let served = Set(departure.trip.stopTimes.map(\.stopId))
+        let intermediate = lineStations[(min(origin, destination) + 1)..<max(origin, destination)]
+        let skipped = intermediate.filter { !served.contains($0.id) }
+        guard let first = skipped.first else { return nil }
+        return skipped.count == 1 ? "Skips \(first.name)" : "Skips \(skipped.count) stations"
+    }
+
+    private var showsUrgentLeaveCountdown: Bool {
+        guard isPrimaryLikelyDeparture, let deadline = catchStatus?.leaveByDate else { return false }
+        return deadline.timeIntervalSince(now) <= 15 * 60
+    }
 
     var body: some View {
         Group {
@@ -41,7 +59,8 @@ struct DepartureRow: View {
         }
 
         var label = "Scheduled departure \(departureTime), arrival \(arrivalTime)"
-        if isPrimaryLikelyDeparture { label = "Recommended, " + label }
+        if let skippedStationNote { label += ", " + skippedStationNote }
+        if !hidesDayLabel, let departureDayText { label = departureDayText + ", " + label }
         if let catchStatus { label += ", " + guidanceText(for: catchStatus) }
         if let adjustment = departure.scheduleAdjustment {
             label += ", " + adjustedFromAccessibilityText(adjustment)
@@ -51,11 +70,6 @@ struct DepartureRow: View {
 
     private var departureDetails: some View {
         VStack(alignment: .leading, spacing: 4) {
-            if isPrimaryLikelyDeparture && !departure.isRemovedBySpecialSchedule {
-                Text("Recommended")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(Color.patcoSuccess)
-            }
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .firstTextBaseline, spacing: 7) {
                     departureTimeLabel.fixedSize()
@@ -81,6 +95,11 @@ struct DepartureRow: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 2)
             } else {
+                if let skippedStationNote {
+                    Text(skippedStationNote)
+                        .font(.caption)
+                        .foregroundStyle(Color.patcoSurfaceText.opacity(0.68))
+                }
                 activeDepartureDetails
             }
         }
@@ -137,12 +156,6 @@ struct DepartureRow: View {
         }
 
         if let catchStatus {
-            if catchStatus.isLikelyToCatch && !isPrimaryLikelyDeparture {
-                Text(guidanceText(for: catchStatus))
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(Color.patcoSurfaceText.opacity(0.68))
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
             Label {
                 Text(guidanceText(for: catchStatus))
             } icon: {
@@ -155,10 +168,9 @@ struct DepartureRow: View {
             .minimumScaleFactor(0.78)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 7)
-            .padding(.vertical, isPrimaryLikelyDeparture ? 6 : showsLeaveCountdown ? 4 : 3)
-            .background(catchStatusBackground, in: Capsule())
+            .padding(.vertical, isPrimaryLikelyDeparture ? 6 : 3)
+            .background(catchStatus.backgroundColor, in: Capsule())
             .accessibilityLabel(guidanceText(for: catchStatus))
-            }
         }
 
         if let adjustment = departure.scheduleAdjustment {
@@ -174,18 +186,11 @@ struct DepartureRow: View {
     }
 
     private func guidanceText(for status: TrainCatchStatus) -> String {
-        guard showsLeaveCountdown else { return status.title }
-        return isPrimaryLikelyDeparture ? status.leaveCountdownText() : status.primaryGuidanceText
-    }
-
-    private var catchStatusBackground: Color {
-        guard let catchStatus else { return .clear }
-
-        if catchStatus.isLikelyToCatch && !isPrimaryLikelyDeparture {
-            return Color(red: 0.72, green: 0.92, blue: 0.78).opacity(0.45)
+        switch status {
+        case .probablyMissed, .tooLate: return "Unlikely to make"
+        default: break
         }
-
-        return catchStatus.backgroundColor
+        return showsUrgentLeaveCountdown ? status.leaveCountdownText(at: now) : status.primaryGuidanceText
     }
 
     private var departureTimeText: String {
@@ -200,22 +205,15 @@ struct DepartureRow: View {
         if departure.isRemovedBySpecialSchedule {
             return Color.patcoAccent
         }
-        guard let adjustment = departure.scheduleAdjustment else {
+        guard departure.scheduleAdjustment != nil else {
             return Color.patcoSurfaceText.opacity(0.68)
         }
-        return adjustment.originalDepartureDate == nil
-            ? Color.blue
-            : Color.patcoDepartureAccent
+        return Color.patcoDepartureAccent
     }
 
     @ViewBuilder
     private var scheduleChangeBorder: some View {
-        if let adjustment = departure.scheduleAdjustment,
-           adjustment.originalDepartureDate == nil {
-            scheduleChangeMarker
-        } else if departure.isRemovedBySpecialSchedule || departure.scheduleAdjustment != nil {
-            scheduleChangeMarker
-        } else if isPrimaryLikelyDeparture {
+        if isPrimaryLikelyDeparture && !departure.isRemovedBySpecialSchedule {
             HStack(spacing: 0) {
                 RoundedRectangle(cornerRadius: 2)
                     .fill(Color.patcoSuccess.opacity(0.65))
@@ -224,6 +222,8 @@ struct DepartureRow: View {
                 Spacer(minLength: 0)
             }
             .allowsHitTesting(false)
+        } else if departure.isRemovedBySpecialSchedule || departure.scheduleAdjustment != nil {
+            scheduleChangeMarker
         }
     }
 
@@ -265,7 +265,7 @@ struct DepartureRow: View {
 
     private func adjustedFromText(_ adjustment: ScheduleAdjustment) -> String {
         guard let originalDepartureDate = adjustment.originalDepartureDate else {
-            return "Departure added by special schedule"
+            return "Added by special schedule"
         }
 
         return "Adjusted from \(PATCOClock.timeText(originalDepartureDate))"
@@ -273,7 +273,7 @@ struct DepartureRow: View {
 
     private func adjustedFromAccessibilityText(_ adjustment: ScheduleAdjustment) -> String {
         guard let originalDepartureDate = adjustment.originalDepartureDate else {
-            return "Departure added by special schedule"
+            return "Added by special schedule"
         }
 
         return "Adjusted from standard departure time \(PATCOClock.timeText(originalDepartureDate))"

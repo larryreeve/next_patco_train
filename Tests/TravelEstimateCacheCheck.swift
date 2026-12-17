@@ -69,7 +69,7 @@ struct TravelEstimateCacheCheck {
                      "Timestamp-only changes must not create reload loops")
         let expiring = guidance(age: 290)
         XCTAssertTrue(expiring.expirationDate == now.addingTimeInterval(10))
-        XCTAssertTrue(guidance(locationAge: 175).expirationDate == now.addingTimeInterval(6))
+        XCTAssertEqual(guidance(locationAge: 175).expirationDate, now.addingTimeInterval(5))
         let stationGuidance = guidance(source: "At station", locationAge: 29)
         XCTAssertTrue(stationGuidance.expirationDate == now.addingTimeInterval(2))
         let stationDates = WidgetTimelinePolicy.entryDates(now: now, departures: [now.addingTimeInterval(500)],

@@ -14,6 +14,16 @@ struct TripDetailPresentation {
     let session: JourneyProgressSession?
     let tripKey: String?
     let progress: TripLocationProgress
+    var bluetoothDetectedStations: Set<String> = []
+    var bluetoothArrivalDates: [String: Date] = [:]
+
+    func bluetoothPassageText(for stop: TripDetailStop) -> String? {
+        guard hasTripProgress else { return nil }
+        if let date = bluetoothArrivalDates[stop.station.name] {
+            return "Near station at \(PATCOClock.timeText(date))"
+        }
+        return nil
+    }
 
     func canTrack(at date: Date) -> Bool {
         !departure.isRemovedBySpecialSchedule
@@ -53,15 +63,11 @@ struct TripDetailPresentation {
 
     func hasDepartureMismatch(at date: Date) -> Bool {
         guard hasTripProgress, session?.isActive(at: date) == true else { return false }
-        if let estimate = destinationEstimate(at: date),
-           abs(estimate.date.timeIntervalSince(departure.arrivalDate)) >= 5 * 60 {
-            return true
-        }
         // Passage before a selected stop's time can reveal a later selected train,
         // even when tracking began before that train's scheduled departure.
         guard let observed = progress.positionAt else { return false }
         return stops.dropFirst().contains { stop in
-            guard completedStationIds.contains(stop.station.id),
+            guard detectedStationIds.contains(stop.station.id),
                   let planned = PATCOScheduleStore.scheduleDate(serviceDate: departure.serviceDate,
                     timeString: stop.stopTime.arrival, isSpecialSchedule: departure.isSpecialSchedule,
                     clockOccurrence: stop.stopTime.clockOccurrence) else { return false }
@@ -84,7 +90,13 @@ struct TripDetailPresentation {
     }
 
     func displayedPassedStationIds(at date: Date) -> Set<String> {
-        completedStationIds
+        let passed = completedStationIds
+        guard hasTripProgress, !departure.isRemovedBySpecialSchedule,
+              !bluetoothArrivalDates.isEmpty else { return passed }
+        let inferred = BluetoothStationTestPolicy.bracketedStops(
+            route: stops.map { $0.station.name }, sightings: bluetoothArrivalDates,
+            departure: departure.departureDate, now: date)
+        return passed.union(stops.filter { inferred.contains($0.station.name) }.map { $0.station.id })
     }
 
     func showsEstimatedProgress(at date: Date) -> Bool {
@@ -152,8 +164,47 @@ struct TripDetailPresentation {
         hasTripProgress ? progress.completedStationIds(along: stops.map(\.station)) : []
     }
 
+    func isUnderway(at date: Date) -> Bool {
+        guard hasTripProgress, session?.isActive(at: date) == true,
+              !departure.isRemovedBySpecialSchedule else { return false }
+        if let exit = progress.observedDepartureTimes?[departure.origin.id], exit <= date { return true }
+        if progress.inferredStationIds?.contains(departure.origin.id) == true { return true }
+        return scheduledStops.contains {
+            completedStationIds.contains($0.station.id) || hasBluetoothSighting(for: $0, at: date)
+        }
+    }
+
+    func isWaitingForDeparture(at date: Date) -> Bool {
+        hasTripProgress && session?.isActive(at: date) == true && date >= departure.departureDate
+            && !departure.isRemovedBySpecialSchedule && !isUnderway(at: date)
+    }
+
     var scheduledStops: [TripDetailStop] {
         Array(stops.dropFirst())
+    }
+
+    struct TimelineStation: Identifiable {
+        let station: Station
+        let scheduledStop: TripDetailStop?
+        var id: Station.ID { station.id }
+    }
+
+    func timelineStations(on line: [Station]) -> [TimelineStation] {
+        let scheduled = scheduledStops.map { TimelineStation(station: $0.station, scheduledStop: $0) }
+        guard departure.isSpecialSchedule, !departure.isRemovedBySpecialSchedule,
+              let origin = line.firstIndex(where: { $0.id == departure.origin.id }),
+              let destination = line.firstIndex(where: { $0.id == departure.destination.id }),
+              origin != destination else { return scheduled }
+
+        let segment = line[min(origin, destination)...max(origin, destination)]
+        let ordered = origin < destination ? Array(segment) : Array(segment.reversed())
+        let route = ordered.dropFirst()
+        guard route.filter({ station in scheduled.contains { $0.id == station.id } }).map(\.id)
+                == scheduled.map(\.id), scheduled.last?.id == departure.destination.id
+        else { return scheduled }
+        return route.map { station in
+            TimelineStation(station: station, scheduledStop: scheduled.first { $0.id == station.id }?.scheduledStop)
+        }
     }
 
     func estimatedStation(at date: Date) -> Station? {
@@ -173,10 +224,28 @@ struct TripDetailPresentation {
         guard date >= departure.departureDate, hasTripProgress,
             session?.isActive(at: date) == true,
             !departure.isRemovedBySpecialSchedule,
-            let index = stops.lastIndex(where: { displayedPassedStationIds(at: date).contains($0.station.id) }),
+            let index = stops.lastIndex(where: {
+                displayedPassedStationIds(at: date).contains($0.station.id)
+                    || hasBluetoothSighting(for: $0, at: date)
+            }),
             index + 1 < stops.count
         else { return nil }
         return stops[index + 1]
+    }
+
+    private func hasBluetoothSighting(for stop: TripDetailStop, at date: Date) -> Bool {
+        guard let sighting = bluetoothArrivalDates[stop.station.name] else { return false }
+        return sighting >= departure.departureDate && sighting <= date
+    }
+
+    func nextStopSummaryLabel(at date: Date) -> String? {
+        guard let next = nextStop(at: date),
+              let index = stops.firstIndex(where: { $0.id == next.id }), index > 0 else { return nil }
+        let preceding = stops[index - 1]
+        if nextStopLabel(at: date) == "Next stop", detectedStationIds.contains(preceding.station.id) {
+            return "Next stop"
+        }
+        return "Next expected stop"
     }
 
     var nextStopLabel: String {
@@ -192,6 +261,7 @@ struct TripDetailPresentation {
 
     func stopCountTitle(at now: Date) -> String {
         if hasTripProgress, session?.isActive(at: now) == true, now >= departure.departureDate {
+            if !bluetoothDetectedStations.isEmpty { return "Stops" }
             let count = scheduledStops.filter { !displayedPassedStationIds(at: now).contains($0.station.id) }.count
             return count == 1 ? "1 stop remaining" : "\(count) stops remaining"
         }

@@ -20,8 +20,8 @@ final class HomeRouteController {
         actions.submit { _ = await self.completeDestinationArrivalIfNeededNow(station: station,
             location: location, expectedDestinationId: expectedDestinationId) }
     }
-    func confirmTripArrival(_ departure: Departure) async {
-        await actions.submit { await self.confirmTripArrivalNow(departure) }.value
+    func confirmTripArrival(_ departure: Departure, bluetoothJourneyKey: String? = nil) async {
+        await actions.submit { await self.confirmTripArrivalNow(departure, bluetoothJourneyKey: bluetoothJourneyKey) }.value
     }
     func publishAppRoute() {
         guard !publishPending else { return }
@@ -347,15 +347,16 @@ final class HomeRouteController {
         showArrivalAnnouncement(at: arrivalStation, returningTo: returnStation, inferredArrival: completion.inferred)
     }
 
-    private func confirmTripArrivalNow(_ departure: Departure) async {
-        guard await TripTrackingController.confirmArrival(departure: departure, locationProvider: locationProvider, tripProgress: tripProgress) != nil else { return }
+    private func confirmTripArrivalNow(_ departure: Departure, bluetoothJourneyKey: String? = nil) async {
+        guard await TripTrackingController.confirmArrival(departure: departure, locationProvider: locationProvider,
+            tripProgress: tripProgress, expectedJourneyKey: bluetoothJourneyKey) != nil else { return }
         routePreferences.clearTemporary()
         routePreferences.clearManualStationSelection()
         routePreferences.saveJourneyDirection(destinationId: departure.origin.id)
         completedArrivalLocation = departure.destination.location
         await publishAppRouteNow()
         refreshDepartures()
-        requestWidgetReload(reason: "User confirmed trip arrival", force: true)
+        requestWidgetReload(reason: bluetoothJourneyKey == nil ? "User confirmed trip arrival" : "Bluetooth destination detected", force: true)
         showArrivalAnnouncement(at: departure.destination, returningTo: departure.origin)
     }
 

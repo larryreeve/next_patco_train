@@ -2,9 +2,12 @@ import SwiftUI
 
 struct HomeDeparturesHeader: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    let stationName: String?
+    let futureScheduleDateLabel: String?
     let scheduleFeedLastCheckedAt: Date?
     let currentReachabilityMode: StationTravelMode?
     let reachabilityGuidance: (title: String, detail: String?, systemImage: String)?
+    let allowsTravelGuidance: Bool
     let isUsingTemporaryStationRoute: Bool
     let isAtDepartureStation: Bool
     let locationTimestamp: Date?
@@ -18,7 +21,7 @@ struct HomeDeparturesHeader: View {
     let useAutomaticMode: () -> Void
 
     private var showsTravelGuidance: Bool {
-        currentReachabilityMode != nil && reachabilityGuidance != nil
+        allowsTravelGuidance && currentReachabilityMode != nil && reachabilityGuidance != nil
             && !isUsingTemporaryStationRoute && !isAtDepartureStation
     }
 
@@ -26,18 +29,18 @@ struct HomeDeparturesHeader: View {
         return VStack(alignment: .leading, spacing: 6) {
             let headerLayout = dynamicTypeSize.isAccessibilitySize
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-                : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
+                : AnyLayout(HStackLayout(alignment: .center, spacing: 8))
             headerLayout {
                 VStack(alignment: .leading, spacing: 2) {
                     departuresHeading
 
-                    Text(scheduleFeedLastCheckedAt.map {
-                        "Schedule checked \($0.formatted(date: .abbreviated, time: .shortened))"
-                    } ?? "Using bundled schedule")
+                    if scheduleFeedLastCheckedAt == nil {
+                        Text("Using bundled schedule")
                         .font(.caption2.weight(.medium))
                         .foregroundStyle(Color.patcoSurfaceText.opacity(0.52))
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.leading, 2)
+                    }
                 }
                 if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 2) }
                 departureActions
@@ -48,53 +51,71 @@ struct HomeDeparturesHeader: View {
 
     @ViewBuilder
     var travelGuidance: some View {
-        if let currentReachabilityMode,
-           let reachabilityGuidance,
-           !isUsingTemporaryStationRoute,
-           !isAtDepartureStation {
-            HStack(alignment: .top, spacing: 8) {
+        if allowsTravelGuidance, isAtDepartureStation, let stationName {
+            Label("You’re at \(stationName) station", systemImage: "checkmark.circle.fill")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Color(red: 0.05, green: 0.38, blue: 0.20))
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("departures.atStation")
+        } else if showsTravelGuidance, let currentReachabilityMode, let reachabilityGuidance {
+            let controls = HStack(spacing: 4) {
                 travelModePicker(selected: currentReachabilityMode)
-                    .fixedSize(horizontal: true, vertical: false)
+                directionsButton
+            }
+            let details = Group {
+                if let detail = reachabilityGuidance.detail {
+                    Text(detail)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(Color.patcoSurfaceText.opacity(0.74))
+                }
+                if let locationTimestamp, let locationFreshness,
+                   Date().timeIntervalSince(locationTimestamp) > 2 * 60 {
+                    Text(locationFreshness)
+                        .font(.caption2)
+                        .foregroundStyle(Color.patcoSurfaceText.opacity(0.52))
+                }
+            }
 
-                Rectangle()
-                    .fill(Color.patcoSurfaceText.opacity(0.16))
-                    .frame(width: 1, height: 34)
-                    .padding(.top, 1)
-
-                VStack(alignment: .leading, spacing: 0) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    controls
+                    VStack(alignment: .leading, spacing: 2) {
+                        ZStack(alignment: .leading) {
+                            if currentReachabilityMode == .driving, let stationName {
+                                Text("At \(stationName) at 10:00 AM\nif you leave now")
+                                    .hidden().accessibilityHidden(true)
+                            }
+                            Text(reachabilityGuidance.title.replacingOccurrences(of: " if you leave now", with: "\nif you leave now"))
+                                .accessibilityLabel(reachabilityGuidance.title)
+                        }
+                        details
+                    }
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(Color.patcoSurfaceText.opacity(0.74))
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                VStack(alignment: .leading, spacing: 2) {
+                    controls
                     Text(reachabilityGuidance.title)
                         .font(.caption.weight(.bold))
                         .foregroundStyle(Color.patcoSurfaceText.opacity(0.74))
-
-                    if let detail = reachabilityGuidance.detail {
-                        Text(detail)
-                            .font(.caption2.weight(.medium))
-                            .lineSpacing(-1)
-                            .foregroundStyle(Color.patcoSurfaceText.opacity(0.78))
-                    }
-
-                    if let locationTimestamp, let locationFreshness,
-                       Date().timeIntervalSince(locationTimestamp) > 2 * 60 {
-                        Text(locationFreshness)
-                            .font(.caption2)
-                            .foregroundStyle(Color.patcoSurfaceText.opacity(0.52))
-                    }
+                        .fixedSize(horizontal: false, vertical: true)
+                    details
                 }
-                .multilineTextAlignment(.leading)
-                .padding(.top, 3)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                directionsButton
             }
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
     private var departuresHeading: some View {
-        Text("Scheduled Departures")
+        Text(futureScheduleDateLabel.map { "Departures for \($0)" } ?? "Scheduled Departures")
             .font(.headline.weight(.semibold))
             .foregroundStyle(Color.patcoSurfaceText)
             .fixedSize(horizontal: false, vertical: true)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("departures.heading")
     }
 
     private var departureActions: some View {
@@ -112,6 +133,7 @@ struct HomeDeparturesHeader: View {
             .foregroundStyle(Color.patcoSurfaceText.opacity(0.58))
             .disabled(isRefreshInProgress)
             .accessibilityLabel("Refresh departures")
+            .accessibilityIdentifier("departures.refresh")
         }
     }
 

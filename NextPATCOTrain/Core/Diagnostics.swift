@@ -3,6 +3,44 @@ import CoreLocation
 import Foundation
 import Darwin
 
+struct BluetoothDiagnosticEvidence: Codable, Equatable {
+    var candidate: BluetoothCandidateSnapshot? = nil
+    enum MatchMethod: String, Codable { case peripheralID, manufacturerFingerprint, sessionFingerprintAssociation, provisionalFingerprint, learnedFingerprint }
+    var monitoringID: String
+    var scanID: String?
+    var foreground: Bool
+    var authorization: String
+    var radioState: String
+    var scanning: Bool
+    var locationUsable: Bool
+    var locationTimestamp: Date?
+    var locationAgeSeconds: Double?
+    var locationAccuracyMeters: Double?
+    var matchMethod: MatchMethod?
+    var station: String?
+    var peripheralID: String?
+    var rssiDBm: Int?
+    var callbackCount: Int
+    var outcomeCounts: [String: Int]
+    var lastCallbackAt: Date?
+    var gpsDetectedStations: [String] = []
+    var bluetoothDetectedStations: [String] = []
+    var undetectedStations: [String] = []
+    var lifecycle: String?
+}
+
+struct BluetoothCandidateSnapshot: Codable, Equatable {
+    let peripheralID: String
+    let advertisedName: String?
+    let services: [String]
+    let manufacturerDataBase64: String?
+    let firstSeen: Date
+    var lastSeen: Date
+    var count: Int
+    var rssiDBm: Int
+    var strongestRSSI: Int
+}
+
 struct DiagnosticContext: Codable, Equatable {
     enum Confidence: String, Codable { case precise, estimated, unknown }
     enum Decision: String, Codable { case informational, observed, accepted, pending, rejected, committed }
@@ -21,6 +59,7 @@ struct DiagnosticContext: Codable, Equatable {
     var location: LocationDiagnosticEvidence?
     var trip: TripDiagnosticEvidence?
     var trackingSession: JourneyProgressSession?
+    var bluetooth: BluetoothDiagnosticEvidence?
 
     init(component: String, journeyID: String? = nil, routeRevision: Int? = nil,
          observationTimestamp: Date? = nil, confidence: Confidence = .unknown,
@@ -165,6 +204,15 @@ struct TripDiagnosticEvidence: Codable, Equatable {
     let passageAdvanceMeters: Double?
 }
 
+enum DiagnosticCollection: String, CaseIterable {
+    case arrivals, bluetooth, widget, health, snapshots, indicator
+    // UserDefaults supports concurrent reads and writes from the logging queues.
+    nonisolated(unsafe) static let store = UserDefaults(suiteName: "group.com.rhome.patconext") ?? .standard
+    var key: String { "diagnostics.collection." + rawValue }
+    var enabled: Bool { enabled(in: Self.store) }
+    func enabled(in defaults: UserDefaults) -> Bool { defaults.bool(forKey: key) }
+}
+
 enum SharedDiagnosticState {
     enum Surface: String, Codable, CaseIterable {
         case app = "App"
@@ -195,6 +243,7 @@ enum SharedDiagnosticState {
                        location: CLLocation? = nil, travelEstimateSource: String? = nil,
                        appliedSpecialSchedules: [String] = [],
                        defaults storage: UserDefaults? = nil) {
+        guard DiagnosticCollection.snapshots.enabled(in: storage ?? DiagnosticCollection.store) else { return }
         let title = "\(origin?.name ?? "Unknown") to \(destination?.name ?? "Unknown")"
         if surface == .app, let previous = snapshot(for: surface, defaults: storage),
            previous.routeTitle == title, previous.revision == revision,
@@ -208,6 +257,9 @@ enum SharedDiagnosticState {
         (storage ?? defaults).set(data, forKey: key(surface))
     }
 
+    static func clear() {
+        for surface in Surface.allCases { defaults.removeObject(forKey: key(surface)) }
+    }
     private static func key(_ surface: Surface) -> String { "diagnosticSnapshot.\(surface.rawValue)" }
 }
 
@@ -221,12 +273,17 @@ enum ArrivalDiagnostics {
         return load()
     }
 
-    static func record(_ title: String, detail: String, context: DiagnosticContext? = nil) {
+    static func record(_ title: String, detail: @autoclosure () -> String,
+                       context: @autoclosure () -> DiagnosticContext? = nil,
+                       bluetooth: Bool = false) {
+        guard (bluetooth ? DiagnosticCollection.bluetooth : .arrivals).enabled else { return }
+        let message = detail()
+        let evidence = context()
         lock.lock()
         defer { lock.unlock() }
         let recent = load()
-        let event = SharedWidgetDiagnostics.Event(id: UUID(), date: Date(), title: title, detail: detail,
-            context: context ?? .init(component: "app.diagnostics", decision: .informational))
+        let event = SharedWidgetDiagnostics.Event(id: UUID(), date: Date(), title: title, detail: message,
+            context: evidence ?? .init(component: "app.diagnostics", decision: .informational))
         guard let retained = ArrivalLogRetention.inserting(event, into: recent) else { return }
         if let data = try? JSONEncoder().encode(retained) {
             UserDefaults.standard.set(data, forKey: key)
@@ -246,6 +303,9 @@ enum ArrivalDiagnostics {
 }
 
 enum ArrivalLogRetention {
+    static func isBluetoothSample(_ event: SharedWidgetDiagnostics.Event) -> Bool {
+        event.title == "Bluetooth station signal" || event.title == "Bluetooth reading ignored" || event.title == "Bluetooth candidate observed"
+    }
     static func isTripEvidence(_ event: SharedWidgetDiagnostics.Event) -> Bool {
         event.title == "Trip location evidence"
     }
@@ -286,11 +346,410 @@ enum ArrivalLogRetention {
         var samples = 0
         var transitions = 0
         var tripReadings = 0
+        var bluetoothReadings = 0
         return ([event] + events).filter {
+            if isBluetoothSample($0) { bluetoothReadings += 1; return bluetoothReadings <= 200 }
             if isTripEvidence($0) { tripReadings += 1; return tripReadings <= 1000 }
             if isSample($0) { samples += 1; return samples <= 100 }
             transitions += 1
             return transitions <= 400
+        }
+    }
+}
+
+// A preparation can outlive its detailed diagnostic events. Keep only timings
+// and outcomes here, never coordinates, routes or station names.
+final class WidgetRefreshHealth: @unchecked Sendable {
+    static let indicatorKey = DiagnosticCollection.indicator.key
+    enum Activity: String, Codable, Sendable {
+        case foreground = "App opened"
+        case reload = "App reload request"
+        case widget = "Widget reload request"
+        case reversal = "Route reversal"
+        case scheduleStart = "Schedule transfer started"
+        case scheduleProgress = "Schedule transfer progress"
+        case scheduleResult = "Schedule transfer result"
+    }
+
+    enum Trigger: String, CaseIterable {
+        case automatic = "Likely automatic"
+        case app = "Likely app-triggered"
+        case manual = "Likely manual"
+        case widget = "Likely widget-triggered"
+        case overlap = "Overlapping triggers"
+        case unknown = "Unknown"
+    }
+
+    static func recordActivity(_ activity: Activity, reason: String? = nil, observed: Date? = nil,
+                               transfer: UUID? = nil, dates: [Date] = [], failed: [Date] = [],
+                               superseded: [Date] = []) {
+        guard DiagnosticCollection.health.enabled, !InstalledWidgets.current.isEmpty else { return }
+        var event = Run(id: UUID(), start: Date(), kind: activity.rawValue)
+        event.build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+        event.activity = activity
+        event.observed = observed
+        event.transfer = transfer
+        event.transferDates = dates.isEmpty ? nil : dates
+        event.transferFailures = failed.isEmpty ? nil : failed
+        event.transferSuperseded = superseded.isEmpty ? nil : superseded
+        event.source = reason
+        SharedStorageExecutor.enqueue { [event] in store(event) }
+    }
+
+    static func recordReload(_ reason: String) {
+        recordActivity(Bundle.main.bundleURL.pathExtension == "appex" ? .widget : .reload, reason: reason)
+    }
+    struct Run: Codable, Identifiable, Sendable {
+        let id: UUID
+        let start: Date
+        let kind: String
+        var finished: Date?
+        var gps = "Not requested"
+        var maps: [String] = []
+        var source: String?
+        var estimateTime: Date?
+        var speed: Double?
+        var stationaryReason: String?
+        var displayExpiry: Date?
+        var build: String?
+        var activity: Activity?
+        var observed: Date?
+        var transfer: UUID?
+        var transferDates: [Date]?
+        var transferFailures: [Date]?
+        var transferSuperseded: [Date]?
+        struct Recommendation: Codable, Sendable {
+            let from: Date
+            let departure: Date?
+        }
+        var recommendations: [Recommendation]?
+        var travelMode: String?
+        var motionState: String?
+        var serviceWindows: [DateInterval]?
+        var expiredRecommendations: [DateInterval]?
+        var tracksTriggers: Bool?
+        var stage: String?
+        var operations: [String: String]?
+        var operationSummary: String? {
+            operations?.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }.joined(separator: " · ")
+        }
+        var reloadReason: String?
+        var accuracy: Double?
+        var speedText: String { speed.map { String(format: "%.2f m/s", $0) } ?? "Unknown" }
+        var statuses: Int?
+        // Missing on pre-tracking builds. An empty array means coverage was evaluated.
+        var projectedGaps: [DateInterval]?
+        var next: Date?
+        var timeline: Bool { kind == "Home Screen" }
+        func incompleteStatus(in runs: [Run], at now: Date) -> String {
+            // An unfinished record has no explicit cancellation signal.
+            if runs.contains(where: { $0.kind == kind && $0.build == build && $0.finished != nil
+                && (0...30).contains($0.start.timeIntervalSince(start)) && $0.start > start }) {
+                return "Likely superseded"
+            }
+            return now.timeIntervalSince(start) < 60 ? "Possibly still running" : "Likely interrupted"
+        }
+        var cached: Bool {
+            guard let estimateTime, let statuses else { return false }
+            return statuses > 0 && estimateTime < start && source == "Maps estimate"
+        }
+    }
+
+    struct Timing {
+        struct Observation {
+            let previous: Date
+            let target: Date
+            let start: Date
+            let action: Bool
+            let gap: TimeInterval
+            var offset: TimeInterval { start.timeIntervalSince(target) }
+        }
+
+        var observations: [UUID: Observation] = [:]
+        var requested = 0
+        var observed = 0
+        var delays: [TimeInterval] = []
+        var pending: Date?
+        var triggers: [UUID: Trigger] = [:]
+        var evidence: [UUID: Run] = [:]
+        var overlaps: [UUID: [Run]] = [:]
+        var intervalsByMode: [String: [(requested: TimeInterval, actual: TimeInterval)]] = [:]
+        var intervalsByPeriod: [String: [(requested: TimeInterval, actual: TimeInterval)]] = [:]
+        var counts: [Trigger: Int] = [:]
+        var automaticDelays: [TimeInterval] = []
+        var automaticIntervals: [TimeInterval] = []
+        var lastAutomatic: Date?
+        var lastAutomaticCompletion: Date?
+        var activities: [Run] = []
+
+        init(runs: [Run], now: Date) {
+            // Pair preparations by time, not cause: WidgetKit doesn't identify triggers.
+            let cutoff = now.addingTimeInterval(-86400)
+            var previous: Run?
+            var action = false
+            var manual: Run?
+            var reload: Run?
+            var widget: Run?
+            var foreground: Run?
+            for run in runs.filter({ $0.start <= now }).sorted(by: { $0.start < $1.start }) {
+                if let activity = run.activity {
+                    activities.append(run)
+                    switch activity {
+                    case .foreground: foreground = run
+                    case .reload: reload = run
+                    case .widget: widget = run
+                    case .scheduleStart, .scheduleProgress, .scheduleResult: break
+                    case .reversal: manual = run; action = true
+                    }
+                    continue
+                }
+                guard run.timeline else {
+                    manual = run
+                    action = true
+                    continue
+                }
+                // Correlate bursts, but never attribute hours-late runs to a stale request.
+                func recent(_ event: Run?, seconds: TimeInterval) -> Run? {
+                    guard let event, event.build == run.build,
+                          run.start.timeIntervalSince(event.start) <= seconds else { return nil }
+                    return event
+                }
+                let trigger: Trigger
+                let tap = recent(manual, seconds: 30)
+                let app = recent(reload, seconds: 30) ?? recent(foreground, seconds: 10)
+                let events = [tap, app, recent(widget, seconds: 30)].compactMap { $0 }.sorted { $0.start > $1.start }
+                if let event = events.first {
+                    evidence[run.id] = event
+                    if events.count > 1 {
+                        trigger = .overlap
+                        overlaps[run.id] = events
+                    } else {
+                        trigger = tap != nil ? .manual : (event.activity == .widget ? .widget : .app)
+                    }
+                } else {
+                    trigger = run.tracksTriggers == true ? .automatic : .unknown
+                }
+                triggers[run.id] = trigger
+                if run.start >= cutoff { counts[trigger, default: 0] += 1 }
+                if trigger == .automatic {
+                    if let lastAutomatic, lastAutomatic >= cutoff {
+                        automaticIntervals.append(run.start.timeIntervalSince(lastAutomatic))
+                    }
+                    lastAutomatic = run.start
+                    if let end = run.finished, end <= now { lastAutomaticCompletion = max(lastAutomaticCompletion ?? end, end) }
+                }
+                if let prior = previous, let target = prior.next, let end = prior.finished,
+                   end <= run.start {
+                    let gap = (prior.projectedGaps ?? []).reduce(0.0) { sum, interval in
+                        sum + max(0, min(interval.end, run.start).timeIntervalSince(max(interval.start, end)))
+                    }
+                    let match = Observation(previous: prior.start, target: target, start: run.start,
+                                            action: action, gap: gap)
+                    observations[run.id] = match
+                    if end >= cutoff {
+                        observed += 1
+                        if !action && trigger != .overlap && match.offset >= 0 { delays.append(match.offset) }
+                        if trigger == .automatic, prior.build == run.build, let mode = prior.travelMode {
+                            intervalsByMode[mode, default: []].append((target.timeIntervalSince(prior.start),
+                                                                       run.start.timeIntervalSince(prior.start)))
+                        }
+                        if trigger == .automatic, prior.build == run.build, let state = prior.motionState {
+                            let hour = PATCOClock.calendar.component(.hour, from: prior.start)
+                            let period = hour < 5 ? "00–05" : hour < 10 ? "05–10" : hour < 15 ? "10–15" : hour < 20 ? "15–20" : "20–24"
+                            let group = "\(period) ET · \(state) · \(prior.travelMode ?? "Unknown mode")"
+                            intervalsByPeriod[group, default: []].append((target.timeIntervalSince(prior.start),
+                                                                         run.start.timeIntervalSince(prior.start)))
+                        }
+                        if trigger == .automatic, prior.build == run.build, match.offset >= 0 {
+                            automaticDelays.append(match.offset)
+                        }
+                    }
+                }
+                previous = run
+                action = false
+                if let end = run.finished, end <= now, end >= cutoff, run.next != nil {
+                    requested += 1
+                }
+            }
+            if let end = previous?.finished, end <= now { pending = previous?.next }
+        }
+    }
+
+    static func guidanceGaps(_ runs: [Run], at now: Date,
+                             windows: KeyPath<Run, [DateInterval]?> = \.projectedGaps) -> [DateInterval] {
+        let cutoff = now.addingTimeInterval(-86400)
+        let timelines = runs.filter { $0.timeline && ($0.finished ?? .distantFuture) <= now }
+            .sorted { ($0.finished ?? .distantPast) < ($1.finished ?? .distantPast) }
+        var gaps: [DateInterval] = []
+        for (index, run) in timelines.enumerated() {
+            guard let completed = run.finished, let intervals = run[keyPath: windows] else { continue }
+            // A replacement timeline cancels all remaining predictions on the old one.
+            let limit = index + 1 < timelines.count ? timelines[index + 1].finished ?? now : now
+            for interval in intervals {
+                let start = max(cutoff, completed, interval.start)
+                let end = min(limit, interval.end)
+                guard end > start else { continue }
+                if let previous = gaps.last, previous.end == start {
+                    gaps[gaps.count - 1] = DateInterval(start: previous.start, end: end)
+                } else {
+                    gaps.append(DateInterval(start: start, end: end))
+                }
+            }
+        }
+        return gaps
+    }
+
+    struct Coverage {
+        let usable: Double?
+        let expired: TimeInterval
+        var verified = 0, failed = 0, interrupted = 0, pending = 0, superseded = 0
+
+        init(_ records: [Run], now: Date) {
+            func duration(_ key: KeyPath<Run, [DateInterval]?>) -> Double {
+                WidgetRefreshHealth.guidanceGaps(records, at: now, windows: key).reduce(0) { $0 + $1.duration }
+            }
+            let total = duration(\.serviceWindows)
+            expired = duration(\.expiredRecommendations)
+            let measured = records.map { row -> Run in
+                var copy = row
+                if copy.serviceWindows == nil { copy.projectedGaps = nil }
+                return copy
+            }
+            let missing = WidgetRefreshHealth.guidanceGaps(measured, at: now).reduce(0) { $0 + $1.duration }
+            usable = total > 0 ? max(0, 1 - missing / total) : nil
+            let results = Dictionary(grouping: records.filter { $0.activity == .scheduleResult }, by: \.transfer)
+            for start in records where start.activity == .scheduleStart && (0...86400).contains(now.timeIntervalSince(start.start)) {
+                guard let id = start.transfer else { continue }
+                let completed = Set((results[id] ?? []).flatMap { $0.transferDates ?? [] })
+                let errors = Set((results[id] ?? []).flatMap { $0.transferFailures ?? [] })
+                let replaced = Set((results[id] ?? []).flatMap { $0.transferSuperseded ?? [] })
+                for date in start.transferDates ?? [] {
+                    if errors.contains(date) { failed += 1 }
+                    else if replaced.contains(date) { superseded += 1 }
+                    else if completed.contains(date) { verified += 1 }
+                    else if now.timeIntervalSince(start.start) >= SpecialScheduleSnapshot.checkWarningDelay { interrupted += 1 }
+                    else { pending += 1 }
+                }
+            }
+        }
+    }
+
+    @TaskLocal static var current: WidgetRefreshHealth?
+    private let lock = NSLock()
+    private var run: Run
+    let collecting = DiagnosticCollection.health.enabled
+
+    init(_ kind: String) {
+        run = Run(id: UUID(), start: Date(), kind: kind)
+        guard collecting else { return }
+        run.build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+        run.stage = "Started"
+        run.tracksTriggers = true
+        Self.store(run)
+    }
+
+    func update(_ change: (inout Run) -> Void) {
+        guard collecting else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        guard run.finished == nil else { return }
+        change(&run)
+    }
+
+    private var mapsRecoveryNeeded = false
+
+    var needsMapsRecovery: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return mapsRecoveryNeeded
+    }
+
+    func recordMapsFailure(mode: String, count: Int, skipped: Bool = false) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard run.finished == nil else { return }
+        mapsRecoveryNeeded = true
+        guard collecting else { return }
+        var operations = run.operations ?? [:]
+        operations["\(mode) consecutive Maps failures"] = String(count)
+        if skipped { operations["Maps skipped"] = "Duplicate automatic \(mode) request" }
+        run.operations = operations
+    }
+
+    func recordOperation(_ name: String, since start: Date, outcome: String = "") {
+        guard collecting else { return }
+        let elapsed = String(format: "%.2fs", Date().timeIntervalSince(start))
+        update {
+            $0.operations = ($0.operations ?? [:]).merging([name: elapsed + outcome]) { _, new in new }
+        }
+    }
+
+    func checkpoint(_ stage: String) {
+        guard collecting else { return }
+        lock.lock()
+        guard run.finished == nil else { lock.unlock(); return }
+        run.stage = stage
+        let snapshot = run
+        lock.unlock()
+        Self.store(snapshot)
+    }
+
+    func finish() {
+        guard collecting else { return }
+        lock.lock()
+        run.stage = "Completed"
+        run.finished = Date()
+        let completed = run
+        lock.unlock()
+        Self.store(completed)
+    }
+
+    // Eight rotating UTC day files cover the rolling seven days, including
+    // partial days. Writes touch only today's bucket, not the full history.
+    private static func access<T>(_ body: (URL) throws -> T) -> T? {
+        #if SWIFT_PACKAGE
+        // Desktop regression runs must not coordinate writes to the user's app group.
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("widget-health-tests-\(ProcessInfo.processInfo.processIdentifier)")
+        #else
+        guard let root = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: "group.com.rhome.patconext") else { return nil }
+        #endif
+        return try? SharedRoutePersistence.withCoordinatedAccess(root: root, lockName: "refresh-health.lock") {
+            try body(root)
+        }
+    }
+
+    private static func file(_ root: URL, _ slot: Int) -> URL {
+        root.appendingPathComponent("widget-health-\(slot).json")
+    }
+
+    private static func read(_ url: URL) -> [Run] {
+        guard let data = try? Data(contentsOf: url) else { return [] }
+        return (try? JSONDecoder().decode([Run].self, from: data)) ?? []
+    }
+
+    private static func store(_ run: Run) {
+        guard DiagnosticCollection.health.enabled else { return }
+        _ = access { root in
+            let url = file(root, Int(run.start.timeIntervalSince1970 / 86400) % 8)
+            var rows = read(url).filter { $0.start >= run.start.addingTimeInterval(-604800) && $0.id != run.id }
+            rows.append(run)
+            try JSONEncoder().encode(rows).write(to: url, options: .atomic)
+        }
+    }
+
+    static func history(at now: Date) -> [Run] {
+        access { root in
+            (0..<8).flatMap { read(file(root, $0)) }
+                .filter { (0...604800).contains(now.timeIntervalSince($0.start)) }
+                .sorted { $0.start > $1.start }
+        } ?? []
+    }
+
+    static func clear() {
+        _ = access { root in
+            for slot in 0..<8 { try? FileManager.default.removeItem(at: file(root, slot)) }
         }
     }
 }
@@ -317,11 +776,14 @@ enum SharedWidgetDiagnostics {
     private static let reloadRequestKey = "widgetDiagnosticReloadRequest"
 
     static var latestReloadRequest: ReloadRequest? {
+        guard DiagnosticCollection.widget.enabled else { return nil }
         guard let data = defaults.data(forKey: reloadRequestKey) else { return nil }
         return try? JSONDecoder().decode(ReloadRequest.self, from: data)
     }
 
     static func recordReloadRequest(action: String, deliveryDescription: String = "both widget kinds") {
+        guard DiagnosticCollection.widget.enabled else { return }
+        guard !InstalledWidgets.current.isEmpty else { return }
         if Thread.isMainThread {
             SharedStorageExecutor.enqueue {
                 recordReloadRequest(action: action, deliveryDescription: deliveryDescription)
@@ -354,9 +816,8 @@ enum SharedWidgetDiagnostics {
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .custom { date, encoder in
                 var container = encoder.singleValueContainer()
-                let formatter = ISO8601DateFormatter()
-                formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-                try container.encode(formatter.string(from: date))
+                try container.encode(date.formatted(.iso8601.year().month().day()
+                    .time(includingFractionalSeconds: true).timeZone(separator: .colon)))
             }
             encoder.outputFormatting = [.sortedKeys]
             guard let data = try? encoder.encode(self), let line = String(data: data, encoding: .utf8) else {
@@ -379,16 +840,19 @@ enum SharedWidgetDiagnostics {
         return (try? JSONDecoder().decode([Event].self, from: data)) ?? []
     }
 
-    static func record(_ title: String, detail: String, context: DiagnosticContext? = nil) {
+    static func record(_ title: String, detail: @autoclosure () -> String,
+                       context: @autoclosure () -> DiagnosticContext? = nil) {
+        guard DiagnosticCollection.widget.enabled, !InstalledWidgets.current.isEmpty else { return }
         var recent = events
-        recent.insert(Event(id: UUID(), date: Date(), title: title, detail: detail,
-            context: context ?? .init(component: "widget.diagnostics", decision: .informational)), at: 0)
+        recent.insert(Event(id: UUID(), date: Date(), title: title, detail: detail(),
+            context: context() ?? .init(component: "widget.diagnostics", decision: .informational)), at: 0)
         save(recent)
     }
 
     @discardableResult
-    static func beginWidgetRun(manual: Bool = false) -> UUID {
+    static func beginWidgetRun(manual: Bool = false, preparation: String? = nil) -> UUID {
         let id = UUID()
+        guard DiagnosticCollection.widget.enabled else { return id }
         var recent = events
         recent.insert(
             Event(
@@ -400,6 +864,10 @@ enum SharedWidgetDiagnostics {
             ),
             at: 0
         )
+        if let preparation {
+            recent.insert(Event(id: UUID(), date: Date(), title: "Home Screen preparation started",
+                detail: preparation, context: .init(component: "widget.diagnostics", decision: .informational)), at: 0)
+        }
         save(recent)
         return id
     }
@@ -438,6 +906,7 @@ enum SharedWidgetDiagnostics {
     }
 
     private static func update(_ id: UUID, change: (inout Event) -> Void) {
+        guard DiagnosticCollection.widget.enabled else { return }
         var recent = events
         guard let index = recent.firstIndex(where: { $0.id == id }) else { return }
         change(&recent[index])
@@ -445,6 +914,7 @@ enum SharedWidgetDiagnostics {
     }
 
     private static func save(_ recent: [Event]) {
+        guard DiagnosticCollection.widget.enabled else { return }
         var appCount = 0
         var widgetCount = 0
         let retained = recent.filter { event in

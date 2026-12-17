@@ -1,9 +1,66 @@
 import Foundation
 
+enum ArriveByPlanning {
+    static func matching(_ departures: [Departure], deadline: Date, now: Date) -> [Departure] {
+        departures.filter {
+            !$0.isRemovedBySpecialSchedule && $0.departureDate >= now &&
+            $0.arrivalDate <= deadline && $0.arrivalDate > $0.departureDate
+        }.sorted {
+            if $0.departureDate == $1.departureDate { return $0.arrivalDate < $1.arrivalDate }
+            return $0.departureDate > $1.departureDate
+        }
+    }
+}
+
+enum DepartureTimePlanning {
+    static func options(_ departures: [Departure], after earliest: Date, before end: Date,
+                        returningFrom outbound: Departure? = nil) -> [Departure] {
+        departures.filter { train in
+            guard !train.isRemovedBySpecialSchedule, train.departureDate >= earliest,
+                  train.departureDate < end, train.arrivalDate > train.departureDate else { return false }
+            guard let outbound else { return true }
+            return train.origin.id == outbound.destination.id && train.destination.id == outbound.origin.id
+                && train.departureDate > outbound.arrivalDate
+        }.sorted { $0.departureDate < $1.departureDate }
+    }
+}
+
+struct DepartureReminderPlan: Codable, Equatable {
+    enum Kind: String, Codable, CaseIterable { case leave, departure }
+    let kind: Kind
+    let selectionKey: String
+    let origin: String
+    let destination: String
+    let departure: Date
+    let leaveBy: Date?
+    var leadMinutes: Int? = nil
+    var minutesBefore: Int { min(15, max(0, leadMinutes ?? 5)) }
+    var timingText: String {
+        minutesBefore == 0
+            ? (kind == .leave ? "At leave-by time" : "At scheduled departure")
+            : "\(minutesBefore) min before"
+    }
+    func withLeadMinutes(_ minutes: Int) -> Self {
+        var copy = self
+        copy.leadMinutes = min(15, max(0, minutes))
+        return copy
+    }
+    var fireDate: Date { (kind == .leave ? leaveBy ?? departure : departure).addingTimeInterval(-Double(minutesBefore * 60)) }
+    func canSchedule(at now: Date) -> Bool {
+        fireDate.timeIntervalSince1970.isFinite && departure.timeIntervalSince1970.isFinite &&
+        fireDate > now && departure > now && (kind != .leave || (leaveBy != nil && leaveBy! <= departure))
+    }
+    static func selectionKey(for departure: Departure) -> String {
+        "\(departure.origin.id)|\(departure.destination.id)|\(departure.trip.id)|\(departure.departureDate.timeIntervalSince1970)"
+    }
+}
+
 struct NightServiceWindow {
     let start: Date
     let end: Date
     let lookupEnd: Date
+    let lateNightStart: Date
+    let lateNightEnd: Date
 
     init(now: Date) {
         let calendar = PATCOClock.calendar
@@ -11,13 +68,16 @@ struct NightServiceWindow {
             ? calendar.date(byAdding: .day, value: -1, to: now)! : now
         start = calendar.date(bySettingHour: 18, minute: 0, second: 0, of: day)!
         let tomorrow = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: day))!
+        lateNightStart = calendar.date(bySettingHour: 22, minute: 0, second: 0, of: day)!
         end = calendar.date(bySettingHour: 4, minute: 0, second: 0, of: tomorrow)!
+        lateNightEnd = calendar.date(bySettingHour: 6, minute: 0, second: 0, of: tomorrow)!
         lookupEnd = calendar.date(bySettingHour: 12, minute: 0, second: 0, of: tomorrow)!
     }
 }
 
 struct NightServicePlan {
     let departures: [Departure]
+    let lateNightDepartures: [Departure]
     let lastBeforeBreak: Departure?
     let resumesAt: Date?
 
@@ -28,6 +88,9 @@ struct NightServicePlan {
                 && $0.departureDate < window.lookupEnd && seen.insert($0.departureDate).inserted
         }.sorted { $0.departureDate < $1.departureDate }
         self.departures = sorted.filter { $0.departureDate < window.end }
+        lateNightDepartures = sorted.filter {
+            $0.departureDate >= window.lateNightStart && $0.departureDate < window.lateNightEnd
+        }
         // A long overnight gap is a timetable break, not a service-suspension claim.
         // Require a following departure so the end of a truncated feed cannot be a last train.
         let breaks = zip(sorted, sorted.dropFirst()).filter {
@@ -40,6 +103,11 @@ struct NightServicePlan {
         }
         lastBeforeBreak = longest?.0
         resumesAt = longest?.1.departureDate
+    }
+
+    func upcomingOvernightDepartures(at now: Date) -> [Departure] {
+        let upcomingLate = lateNightDepartures.filter { $0.departureDate >= now }
+        return upcomingLate.isEmpty ? departures.filter { $0.departureDate >= now } : upcomingLate
     }
 }
 

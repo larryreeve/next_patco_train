@@ -70,14 +70,16 @@ final class TravelEstimateController {
 
     @MainActor
     func refreshWalkingTimeEstimate(origin: Station, force: Bool, context: () -> Context) async {
-        guard context().isActive, context().isViewingToday, context().originId == origin.id,
+        let initial = context()
+        guard initial.isActive, initial.isViewingToday, initial.originId == origin.id,
+              LocationInteractionPolicy.isAuthorized(initial.authorization),
               !Task.isCancelled, !walkingEstimateInFlight else { return }
         walkingEstimateInFlight = true
         defer { walkingEstimateInFlight = false }
         let requestID = walkingEstimateRequests.begin()
         let requestStartedAt = now()
-        let requestRevision = context().routeRevision
-        guard let currentLocation = context().location else {
+        let requestRevision = initial.routeRevision
+        guard let currentLocation = initial.location else {
             walkingTimeEstimate = nil
             return
         }
@@ -101,6 +103,20 @@ final class TravelEstimateController {
             return
         }
 
+        let claim = force ? nil : await SharedRefreshClaim.acquire(.walking, revision: requestRevision, directory: cache.directory)
+        defer { claim?.release() }
+        let claimed = context()
+        guard !Task.isCancelled, claimed.isActive, claimed.isViewingToday, claimed.originId == origin.id,
+              claimed.routeRevision == requestRevision, LocationInteractionPolicy.isAuthorized(claimed.authorization) else { return }
+        if !force, claim == nil {
+            if let cached = cache.estimate(mode: .walking, origin: origin, currentLocation: currentLocation, now: now()) {
+                walkingTimeEstimate = TravelTimeEstimate(originId: origin.id,
+                    sourceLocation: CLLocation(latitude: cached.sourceLatitude, longitude: cached.sourceLongitude),
+                    minutes: cached.minutes, fetchedAt: cached.fetchedAt, routeDistanceMeters: cached.routeDistanceMeters)
+            }
+            return
+        }
+
         let request = MKDirections.Request()
         request.source = MKMapItem(placemark: MKPlacemark(coordinate: currentLocation.coordinate))
         request.destination = MKMapItem(placemark: MKPlacemark(coordinate: origin.coordinate))
@@ -109,11 +125,12 @@ final class TravelEstimateController {
 
         do {
             let response = try await calculate(request)
-            guard walkingEstimateRequests.accepts(requestID), context().routeRevision == requestRevision,
-                  let latestLocation = context().location,
+            let latest = context()
+            guard walkingEstimateRequests.accepts(requestID), latest.routeRevision == requestRevision,
+                  let latestLocation = latest.location,
                   latestLocation.distance(from: currentLocation) < 50 else { return }
-            guard context().isViewingToday, context().originId == origin.id, !Task.isCancelled else { return }
-            guard LocationInteractionPolicy.isAuthorized(context().authorization) else { return }
+            guard latest.isViewingToday, latest.originId == origin.id, !Task.isCancelled else { return }
+            guard LocationInteractionPolicy.isAuthorized(latest.authorization) else { return }
             guard let route = response,
                   let routeMinutes = SharedCacheValidation.travelMinutes(seconds: route.expectedTravelTime) else { return }
 
@@ -121,9 +138,10 @@ final class TravelEstimateController {
                 originId: origin.id,
                 sourceLocation: currentLocation,
                 minutes: routeMinutes,
-                fetchedAt: now(),
+                fetchedAt: requestStartedAt,
                 routeDistanceMeters: route.distance
             )
+            guard estimate.isValid(for: origin, currentLocation: latestLocation, now: now()) else { return }
             walkingTimeEstimate = estimate
             await cache.save(
                 mode: .walking,
@@ -135,21 +153,24 @@ final class TravelEstimateController {
                 requestStartedAt: requestStartedAt
             )
         } catch {
-            guard walkingEstimateRequests.accepts(requestID), context().routeRevision == requestRevision else { return }
-            guard context().isViewingToday, context().originId == origin.id, !Task.isCancelled else { return }
-            walkingTimeEstimate = nil
-            await cache.clear(mode: .walking, ifNotNewerThan: requestStartedAt, originId: origin.id)
+            let latest = context()
+            guard walkingEstimateRequests.accepts(requestID), latest.routeRevision == requestRevision else { return }
+            guard latest.isViewingToday, latest.originId == origin.id, !Task.isCancelled else { return }
+            // Keep useful guidance without renewing its original age or movement limits.
+            ArrivalDiagnostics.record("Walking estimate refresh failed",
+                detail: "\(error.localizedDescription); retained prior estimate within its existing freshness limits")
         }
     }
 
     @MainActor
     func refreshDriveTimeEstimate(origin: Station, force: Bool, context: () -> Context) async {
-        guard context().isActive, context().isViewingToday, context().originId == origin.id,
-              LocationInteractionPolicy.isAuthorized(context().authorization),
+        let initial = context()
+        guard initial.isActive, initial.isViewingToday, initial.originId == origin.id,
+              LocationInteractionPolicy.isAuthorized(initial.authorization),
               !Task.isCancelled, !drivingEstimateInFlight else { return }
         let requestStartedAt = now()
-        let requestRevision = context().routeRevision
-        guard let currentLocation = context().location else {
+        let requestRevision = initial.routeRevision
+        guard let currentLocation = initial.location else {
             driveTimeEstimate = nil
             return
         }
@@ -169,6 +190,16 @@ final class TravelEstimateController {
                 sourceLocation: CLLocation(latitude: cached.sourceLatitude, longitude: cached.sourceLongitude),
                 minutes: cached.minutes, fetchedAt: cached.fetchedAt, routeDistanceMeters: cached.routeDistanceMeters)
         }
+        if DiagnosticCollection.arrivals.enabled, let estimate = driveTimeEstimate?.sharedEstimate,
+           estimate.originId == origin.id {
+            if requestStartedAt >= estimate.expirationDate(mode: .driving, currentLocation: currentLocation) {
+                ArrivalDiagnostics.record("Driving estimate expired", detail: "Past the age limit for this position")
+            } else if !estimate.isValid(for: origin, currentLocation: currentLocation, mode: .driving, now: requestStartedAt) {
+                ArrivalDiagnostics.record("Driving estimate invalidated", detail: "Route no longer valid at current location")
+            } else if currentLocation.timestamp > estimate.fetchedAt && currentLocation.speed > 0.5 {
+                ArrivalDiagnostics.record("Driving estimate retained", detail: "Newer moving fix; display only, not recommendation evidence")
+            }
+        }
         if !force, let driveTimeEstimate,
            driveTimeEstimate.isValid(for: origin, currentLocation: currentLocation, mode: .driving, now: now()),
            !driveTimeEstimate.sharedEstimate.needsDrivingRefresh(currentLocation: currentLocation, now: now()) { return }
@@ -180,7 +211,21 @@ final class TravelEstimateController {
         defer { drivingEstimateInFlight = false }
         let requestID = drivingEstimateRequests.begin()
         lastDrivingAttempt = (origin.id, requestRevision, requestStartedAt)
-        ArrivalDiagnostics.record("Driving estimate requested", detail: "\(origin.name); \(force ? "manual refresh" : "automatic refresh")")
+        ArrivalDiagnostics.record("Driving estimate refresh in progress", detail: "\(origin.name); \(force ? "manual refresh" : "automatic refresh")")
+
+        let claim = force ? nil : await SharedRefreshClaim.acquire(.driving, revision: requestRevision, directory: cache.directory)
+        defer { claim?.release() }
+        let claimed = context()
+        guard !Task.isCancelled, claimed.isActive, claimed.isViewingToday, claimed.originId == origin.id,
+              claimed.routeRevision == requestRevision, LocationInteractionPolicy.isAuthorized(claimed.authorization) else { return }
+        if !force, claim == nil {
+            if let cached = cache.estimate(mode: .driving, origin: origin, currentLocation: currentLocation, now: now()) {
+                driveTimeEstimate = TravelTimeEstimate(originId: origin.id,
+                    sourceLocation: CLLocation(latitude: cached.sourceLatitude, longitude: cached.sourceLongitude),
+                    minutes: cached.minutes, fetchedAt: cached.fetchedAt, routeDistanceMeters: cached.routeDistanceMeters)
+            }
+            return
+        }
 
         let request = MKDirections.Request()
         request.source = MKMapItem(placemark: MKPlacemark(coordinate: currentLocation.coordinate))
@@ -190,12 +235,16 @@ final class TravelEstimateController {
 
         do {
             let response = try await calculate(request)
-            guard drivingEstimateRequests.accepts(requestID), context().routeRevision == requestRevision,
-                  let latestLocation = context().location else { return }
-            guard context().isViewingToday, context().originId == origin.id, !Task.isCancelled else { return }
-            guard LocationInteractionPolicy.isAuthorized(context().authorization) else { return }
+            let latest = context()
+            guard drivingEstimateRequests.accepts(requestID), latest.routeRevision == requestRevision,
+                  let latestLocation = latest.location else { return }
+            guard latest.isViewingToday, latest.originId == origin.id, !Task.isCancelled else { return }
+            guard LocationInteractionPolicy.isAuthorized(latest.authorization) else { return }
             guard let route = response,
-                  let routeMinutes = SharedCacheValidation.travelMinutes(seconds: route.expectedTravelTime) else { return }
+                  let routeMinutes = SharedCacheValidation.travelMinutes(seconds: route.expectedTravelTime) else {
+                ArrivalDiagnostics.record("Driving estimate refresh failed", detail: "Maps returned no usable driving duration")
+                return
+            }
             let estimate = TravelTimeEstimate(
                 originId: origin.id,
                 sourceLocation: currentLocation,
@@ -216,8 +265,9 @@ final class TravelEstimateController {
                 requestStartedAt: requestStartedAt
             )
         } catch {
-            guard drivingEstimateRequests.accepts(requestID), context().routeRevision == requestRevision else { return }
-            guard context().isViewingToday, context().originId == origin.id, !Task.isCancelled else { return }
+            let latest = context()
+            guard drivingEstimateRequests.accepts(requestID), latest.routeRevision == requestRevision else { return }
+            guard latest.isViewingToday, latest.originId == origin.id, !Task.isCancelled else { return }
             // Failure does not invalidate a prior route; its original age and movement limits still apply.
             ArrivalDiagnostics.record("Driving estimate refresh failed",
                 detail: "\(error.localizedDescription); retained prior estimate within its existing freshness limits")

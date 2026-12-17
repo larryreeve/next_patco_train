@@ -43,7 +43,7 @@ struct WidgetBatteryCheck {
                     for timestamp in [nil, now, now.addingTimeInterval(-3600)] as [Date?] {
                         let result = WidgetTimelinePolicy.nextRefresh(now: now, hasService: service,
                             hasGuidance: guidance, locationTimestamp: timestamp, reachabilityEnabled: enabled)
-                        XCTAssertEqual(result.date.timeIntervalSince(now), enabled && service ? 900 : 1800)
+                        XCTAssertEqual(result.date.timeIntervalSince(now), enabled && service ? (guidance ? 900 : 300) : 1800)
                     }
                 }
             }
@@ -59,7 +59,8 @@ struct WidgetBatteryCheck {
             manual: false, lastSuccessfulLocation: now), "The next freshness refresh must not be blocked by GPS cooldown")
         let source = try SourceInspection.widget()
         let snapshot = source.components(separatedBy: "func snapshot(for configuration:")[1].components(separatedBy: "func timeline(for")[0]
-        XCTAssertTrue(snapshot.contains("authorizedCachedLocation") && !snapshot.contains("WidgetLocationProvider.currentLocation"))
+        XCTAssertTrue(snapshot.contains("WidgetRefreshState.cachedLocation(allowed: settings.guidanceAllowed)"))
+        XCTAssertFalse(snapshot.contains("WidgetLocationProvider.currentLocation"))
         XCTAssertTrue(snapshot.contains("loadedStore: store") && snapshot.contains("resolvedRoute:"),
                      "Home previews must bypass route resolution and shared-state publication")
         let lockSnapshot = source.components(separatedBy: "func getSnapshot(in context:")[1].components(separatedBy: "func getTimeline(in context:")[0]
@@ -68,25 +69,61 @@ struct WidgetBatteryCheck {
         }
         XCTAssertTrue(lockSnapshot.contains("dates: [now]") && lockSnapshot.contains("completion(PATCOLockScreenEntry("))
         let interactive = source.components(separatedBy: "private enum WidgetInteractiveRefresh {")[1].components(separatedBy: "struct RefreshPATCOWidgetIntent:")[0]
-        XCTAssertTrue(!interactive.contains("WidgetCenter.shared.reload"))
+        XCTAssertFalse(interactive.contains("InstalledWidgets.reload"))
         XCTAssertTrue(interactive.contains("SharedSpecialScheduleCache.schedules("))
         XCTAssertFalse(interactive.contains("specialSchedulesForDepartureWindow("),
                       "Interactive actions must not wait on optional PDF downloads")
-        let guidanceSaved = try XCTUnwrap(interactive.range(of: "Widget refresh guidance prepared"))
-        let scheduleCheck = try XCTUnwrap(interactive.range(of: "Widget schedule check deferred"))
-        XCTAssertLessThan(guidanceSaved.lowerBound, scheduleCheck.lowerBound,
-                          "Save usable guidance before waiting for schedule downloads")
+        let refreshAction = source.components(separatedBy: "struct RefreshPATCOWidgetIntent:")[1]
+            .components(separatedBy: "struct RefreshPATCOLockScreenWidgetIntent:")[0]
+        let check = try XCTUnwrap(refreshAction.range(of: "WidgetRefreshState.queueScheduleCheck"))
+        let location = try XCTUnwrap(refreshAction.range(of: "if WidgetRefreshState.guidanceAllowed"))
+        XCTAssertLessThan(location.lowerBound, check.lowerBound)
+        XCTAssertFalse(refreshAction.contains("guard WidgetReachabilitySettings.isEnabled"))
+        XCTAssertFalse(refreshAction.contains("SpecialScheduleRefreshDeadline.wait"))
+        XCTAssertTrue(refreshAction.contains("await WidgetScheduleTransfers.shared.submit(manual: progress.id)"))
+        let manual = try XCTUnwrap(source.range(of: "return await requestSharedLocation(allowsCachedFallback: false, manual: true"))
+        let automatic = try XCTUnwrap(source.range(of: "if let pending = pendingLocations[allowsFallback]"))
+        XCTAssertLessThan(manual.lowerBound, automatic.lowerBound)
+        XCTAssertTrue(interactive.contains("Widget refresh guidance prepared"))
         XCTAssertTrue(interactive.contains("canContinue(reserving: 8)"))
-        XCTAssertTrue(interactive.contains("force: true, reloadWidgets: false"))
+        XCTAssertEqual(interactive.components(separatedBy: "refreshTravelTimeEstimate(").count, 2,
+                       "Make only one bounded travel pass in the action")
+        let travel = try XCTUnwrap(interactive.range(of: "await provider.refreshTravelTimeEstimate("))
+        let publish = try XCTUnwrap(interactive.range(of: "updateSharedTrip(store: store, location: location"))
+        XCTAssertLessThan(travel.lowerBound, publish.lowerBound)
+        XCTAssertTrue(interactive.contains("deadline: progress.startedAt.addingTimeInterval(20), ticket: progress"))
+        XCTAssertTrue(source.contains("if let ticket, WidgetActionProgress.current()?.id != ticket.id { return false }"))
+        for (start, end) in [("private static func performRefresh(", "let requestStartedAt = Date()"),
+                             ("if case .failure(let failure) = result, failure.transient", "result = await BoundedWidgetDirections.calculate"),
+                             ("let saved = await SharedStorageExecutor.run", "return SharedTravelTimeEstimateCache.save(")] {
+            let block = try XCTUnwrap(source.components(separatedBy: start).dropFirst().first)
+            let boundary = try XCTUnwrap(block.range(of: end))
+            XCTAssertTrue(block[..<boundary.lowerBound].contains("WidgetActionProgress.current()?.id == ticket?.id"),
+                          "Validate action before \(end)")
+        }
+        XCTAssertTrue(source.contains("timeline.lastCompletion != WidgetRefreshState.actionCompletedAt"))
+        XCTAssertTrue(source.contains("WidgetPreparationPolicy.work("))
+        let repair = try XCTUnwrap(source.components(separatedBy: "if !scheduleOnly, renew || work != .local, lastCompletion == WidgetRefreshState.actionCompletedAt,").dropFirst().first)
+        XCTAssertTrue(repair.contains("force: renew || pendingRefresh != nil || travelRequest != nil, reloadWidgets: work == .regular"))
         for (start, end) in [("struct RefreshPATCOWidgetIntent:", "struct RefreshPATCOLockScreenWidgetIntent:"),
                              ("struct ReversePATCOWidgetRouteIntent:", "struct TogglePATCOReachabilityModeIntent:"),
                              ("struct TogglePATCOReachabilityModeIntent:", "struct NextPATCOTrainWidgetEntryView:")] {
             let action = source.components(separatedBy: start)[1].components(separatedBy: end)[0]
-            let expectedReloads = start.contains("Reverse") ? 1 : 2
-            XCTAssertEqual(action.components(separatedBy: "WidgetCenter.shared.reload").count - 1, expectedReloads,
-                         "Bound feedback and completion reloads: \(start)")
+            let isRefresh = start == "struct RefreshPATCOWidgetIntent:"
+            if isRefresh {
+                XCTAssertTrue(action.contains("""
+                        if originalRevision != SharedRouteCoordinator.current()?.revision {
+                            InstalledWidgets.reload()
+                        } else {
+                            InstalledWidgets.reload(.home)
+                        }
+                """), "A normal refresh must not start the Lock Screen provider")
+            }
+            XCTAssertEqual(action.components(separatedBy: "InstalledWidgets.reload").count - 1, isRefresh ? 2 : 1,
+                           "Exactly one reload per execution path: \(start)")
             let finish = try XCTUnwrap(action.range(of: "WidgetActionProgress.finish(progress)"))
-            let finalReload = try XCTUnwrap(action.range(of: "WidgetCenter.shared.reloadAllTimelines()"))
+            let expected = "InstalledWidgets.reload()"
+            let finalReload = try XCTUnwrap(action.range(of: expected))
             XCTAssertLessThan(finish.lowerBound, finalReload.lowerBound)
         }
         let homeTimeline = source.components(separatedBy: "private func makeHomeTimeline(")[1].components(separatedBy: "func refreshTravelTimeEstimate(")[0]

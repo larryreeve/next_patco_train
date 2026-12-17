@@ -5,6 +5,113 @@ import XCTest
 @testable import PATCOLogic
 
 final class SpecialScheduleFreshnessTests: XCTestCase {
+    func testPDFValidationUsesOnlyStrongSingleTags() {
+        XCTAssertEqual(SpecialScheduleCheck.strongETag("\"v1\""), "\"v1\"")
+        for value in ["", "v1", "W/\"v1\"", "\"v1\", \"v2\"", "\"a\nb\""] {
+            XCTAssertNil(SpecialScheduleCheck.strongETag(value))
+        }
+    }
+
+    private func beginPDFCheck(_ store: SpecialScheduleSnapshotStore) throws -> (UUID, SpecialScheduleLink, String) {
+        let schedule = special(now)
+        let hash = PATCOSpecialScheduleLoader.pdfFingerprint(Data("original".utf8))
+        let check = SpecialScheduleCheck(stage: "Parsed", detail: "Original", sourceURL: schedule.sourceURL, fingerprint: hash)
+        let key = SpecialScheduleSnapshot.key(now)
+        let initial = try XCTUnwrap(store.begin(dates: [schedule.serviceDate], now: now, interval: 0, force: true))
+        try store.complete(initial, batch: .init(schedules: [schedule], completedDates: initial.dates, checks: [key: check]), now: now)
+        let retry = try XCTUnwrap(store.begin(dates: initial.dates, now: now.addingTimeInterval(3700),
+                                              interval: 3600, force: false, background: true))
+        return (retry.id, try XCTUnwrap(store.read().days[key]?.knownPDF), hash)
+    }
+
+    func testParallelPDFRequiresBothResultsAcrossRelaunch() throws {
+        for listingFirst in [true, false] {
+            let store = storage()
+            let (id, link, hash) = try beginPDFCheck(store)
+            let pdf = SpecialScheduleSnapshot.PDFStep.unchanged(hash)
+            let revision = try store.read().verificationRevision
+            XCTAssertNil(try store.pairPDF(listingFirst ? .listed : pdf, link: link, requestID: id))
+            let reopened = SpecialScheduleSnapshotStore(directory: store.directory)
+            XCTAssertEqual(try reopened.read().verificationRevision, revision)
+            let finish = now.addingTimeInterval(3702)
+            XCTAssertNotNil(try reopened.read().widgetStatus(for: now, at: finish))
+            let batch = try XCTUnwrap(reopened.pairPDF(listingFirst ? pdf : .listed, link: link, requestID: id))
+            XCTAssertTrue(try reopened.complete(.init(id: id, dates: [link.date]), batch: batch, now: finish, changesOnly: true))
+            let snapshot = try reopened.read()
+            XCTAssertNotEqual(snapshot.verificationRevision, revision)
+            XCTAssertNil(snapshot.widgetStatus(for: now, at: finish))
+            XCTAssertEqual(snapshot.days[SpecialScheduleSnapshot.key(now)]?.lastSuccessAt, finish)
+            XCTAssertEqual(snapshot.schedules(for: [now]), [special(now)])
+        }
+    }
+
+    func testParallelPDFCannotVerifyDifferentLinkOrSupersedeApp() throws {
+        let store = storage()
+        let (id, link, hash) = try beginPDFCheck(store)
+        XCTAssertNil(try store.pairPDF(.unchanged(hash), link: link, requestID: id))
+        let other = SpecialScheduleLink(title: link.title, date: link.date, url: link.url.deletingLastPathComponent().appendingPathComponent("new.pdf"))
+        XCTAssertNil(try store.pairPDF(.listed, link: other, requestID: id))
+        try publish(store, schedules: [], dates: [link.date], at: now.addingTimeInterval(3800))
+        XCTAssertNil(try store.pairPDF(.listed, link: link, requestID: id))
+        XCTAssertTrue(try store.read().schedules(for: [now]).isEmpty)
+    }
+
+    func testParallelChangedPDFAndFailureKeepPreviousScheduleUntilConfirmed() throws {
+        for failed in [true, false] {
+            let store = storage()
+            let (id, link, _) = try beginPDFCheck(store)
+            let corrected = special(now, minute: 5)
+            let check = SpecialScheduleCheck(stage: failed ? "PDF parsing failed" : "Parsed",
+                detail: "Changed", sourceURL: link.url, fingerprint: PATCOSpecialScheduleLoader.pdfFingerprint(Data("changed".utf8)))
+            XCTAssertNil(try store.pairPDF(failed ? .failed(check) : .parsed(corrected, check), link: link, requestID: id))
+            XCTAssertEqual(try store.read().schedules(for: [now]), [special(now)])
+            let batch = try XCTUnwrap(store.pairPDF(.listed, link: link, requestID: id))
+            let end = now.addingTimeInterval(3702)
+            try store.complete(.init(id: id, dates: [link.date]), batch: batch, now: end)
+            let day = try XCTUnwrap(store.read().days[SpecialScheduleSnapshot.key(now)])
+            XCTAssertEqual(day.schedule, failed ? special(now) : corrected)
+            XCTAssertEqual(day.lastSuccessAt, failed ? now : end)
+            XCTAssertEqual(day.knownPDF == nil, failed)
+        }
+    }
+
+    func testBackgroundHandoffPersistsAndSupersededPDFCannotReplaceManualResult() throws {
+        let store = storage()
+        let dates = SpecialScheduleSnapshot.window(now)
+        let start = try XCTUnwrap(store.begin(dates: dates, now: now, interval: 3600, force: false, background: true))
+        let reopened = SpecialScheduleSnapshotStore(directory: store.directory)
+        let request = try JSONDecoder().decode(SpecialScheduleSnapshotStore.Request.self, from: JSONEncoder().encode(start))
+        XCTAssertNil(try reopened.begin(dates: dates, now: now.addingTimeInterval(65), interval: 3600,
+                                        force: false, background: true))
+        let today = dates[1]
+        let manual = try XCTUnwrap(reopened.begin(dates: [today], now: now.addingTimeInterval(66),
+                                                   interval: 3600, force: true, background: true))
+        let current = special(today)
+        try reopened.complete(manual, batch: .init(schedules: [current], completedDates: [today]),
+                              now: now.addingTimeInterval(67))
+        try reopened.complete(request, batch: .init(completedDates: dates), now: now.addingTimeInterval(68))
+        let snapshot = try reopened.read()
+        XCTAssertEqual(snapshot.days[SpecialScheduleSnapshot.key(today)]?.schedule, current)
+        XCTAssertTrue(dates.allSatisfy { snapshot.days[SpecialScheduleSnapshot.key($0)]?.requestID == nil })
+    }
+
+    func testAbandonedTransferCanBeRetriedAndReported() throws {
+        let store = storage()
+        let start = try XCTUnwrap(store.begin(dates: [now], now: now, interval: 3600, force: false, background: true))
+        let later = now.addingTimeInterval(100)
+        let retry = try XCTUnwrap(store.begin(dates: [now], now: later, interval: 3600, force: false, background: true))
+        XCTAssertNotEqual(retry.id, start.id)
+        var event = WidgetRefreshHealth.Run(id: UUID(), start: now, kind: "Transfer")
+        event.activity = .scheduleStart
+        event.transfer = start.id
+        event.transferDates = [now]
+        XCTAssertEqual(WidgetRefreshHealth.Coverage([event], now: now).pending, 1)
+        XCTAssertEqual(WidgetRefreshHealth.Coverage([event], now: later).interrupted, 1)
+        var result = event
+        result.activity = .scheduleResult
+        XCTAssertEqual(WidgetRefreshHealth.Coverage([event, result], now: later).verified, 1)
+    }
+
     func testPDFWarningIsScopedToFailedServiceDate() {
         var snapshot = SpecialScheduleSnapshot()
         let key = SpecialScheduleSnapshot.key(now)
@@ -46,7 +153,7 @@ final class SpecialScheduleFreshnessTests: XCTestCase {
             XCTAssertEqual(result.schedules.first?.trips.count, 158)
         }
         XCTAssertEqual(fetches, 2, "Each completed forced check must fetch and parse again")
-        XCTAssertEqual(publications, 2)
+        XCTAssertEqual(publications, 1, "Only the first forced parse changes the timetable")
         let check = try XCTUnwrap(store.read().days[SpecialScheduleSnapshot.key(now)]?.lastCheck)
         XCTAssertEqual(check.reader, "Position-based reader v1")
         XCTAssertEqual(check.fingerprint?.count, 64)
@@ -285,7 +392,7 @@ final class SpecialScheduleFreshnessTests: XCTestCase {
         let result = await SharedSpecialScheduleCache.refresh(from: now, calendar: calendar, force: true,
             interval: 3600, store: store, now: { attempt }, fetch: { _ in throw URLError(.notConnectedToInternet) },
             published: { publications += 1 })
-        XCTAssertEqual(publications, 1, "A late failed check must reload widgets to show unverified status")
+        XCTAssertEqual(publications, 0, "A failure ten seconds after verification does not change the warning")
         XCTAssertTrue(result.failed)
         XCTAssertEqual(result.lastChecked, now)
         XCTAssertEqual(result.schedules, [special(now)])
@@ -352,33 +459,45 @@ final class SpecialScheduleFreshnessTests: XCTestCase {
         XCTAssertTrue(snapshot.isVerified(for: midnight, at: midnight.addingTimeInterval(3599)))
         XCTAssertFalse(snapshot.isVerified(for: midnight, at: midnight.addingTimeInterval(3600)))
         XCTAssertEqual(Set(snapshot.verificationExpirations(after: midnight)),
-                       [midnight.addingTimeInterval(3600), midnight.addingTimeInterval(10800)])
-        XCTAssertEqual(snapshot.nextCheck(after: midnight), midnight.addingTimeInterval(3600))
+                       [midnight.addingTimeInterval(3600)])
+        XCTAssertEqual(snapshot.nextCheck(after: midnight), midnight.addingTimeInterval(1800))
     }
 
     func testWidgetStatusStaysQuietUntilSubstantiallyOverdue() throws {
         let store = storage()
         try publish(store, schedules: [], dates: SpecialScheduleSnapshot.window(now), at: now)
         let snapshot = try store.read()
-        for age in [0.0, 3600, 7200, 10799] {
+        for age in [0.0, 3599] {
             XCTAssertNil(snapshot.widgetStatus(for: now, at: now.addingTimeInterval(age)))
         }
-        let warning = try XCTUnwrap(snapshot.widgetStatus(for: now, at: now.addingTimeInterval(10800)))
-        XCTAssertEqual(warning, "A special schedule may apply")
+        let warning = try XCTUnwrap(snapshot.widgetStatus(for: now, at: now.addingTimeInterval(3600)))
+        XCTAssertTrue(warning.hasPrefix("Schedule last checked at "))
         XCTAssertFalse(warning.contains("pending"))
     }
 
-    func testAppliedSpecialScheduleDoesNotWarnBecauseVerificationIsOld() throws {
+    func testAppliedSpecialScheduleDistinguishesOverdueFromFailed() throws {
         let store = storage()
         try publish(store, schedules: [special(now)], dates: [now], at: now)
         var snapshot = try store.read()
-        XCTAssertNil(snapshot.widgetStatus(for: now, at: now.addingTimeInterval(14400)))
+        XCTAssertTrue(snapshot.widgetStatus(for: now, at: now.addingTimeInterval(14400))?.hasPrefix("Schedule last checked") == true)
         let key = SpecialScheduleSnapshot.key(now)
         snapshot.days[key]?.failed = true
         snapshot.days[key]?.lastCheck = .init(stage: "PDF parsing failed", detail: "Unreadable update",
             sourceURL: URL(string: "https://www.drpa.org/PATCOschedules/test.pdf"))
-        XCTAssertNil(snapshot.widgetStatus(for: now, at: now.addingTimeInterval(14400)))
+        XCTAssertTrue(snapshot.widgetStatus(for: now, at: now.addingTimeInterval(14400))?.hasPrefix("Check failed") == true)
         XCTAssertNil(snapshot.unappliedPDFURL(for: now))
+    }
+
+    func testUnchangedScheduleReloadsWhenWarningClears() throws {
+        let store = storage()
+        try publish(store, schedules: [], dates: [now], at: now)
+        for age in [1800.0, 5400] {
+            let date = now.addingTimeInterval(age)
+            let request = try XCTUnwrap(store.begin(dates: [now], now: date, interval: 3600, force: true))
+            let reload = try store.complete(request, batch: .init(completedDates: [now]), now: date, changesOnly: true)
+            XCTAssertEqual(reload, age == 5400)
+            XCTAssertNil(try store.read().widgetStatus(for: now, at: date))
+        }
     }
 
     func testUnappliedPDFWarnsOnlyForItsServiceDayAndLinksToSource() {
@@ -410,8 +529,7 @@ final class SpecialScheduleFreshnessTests: XCTestCase {
         XCTAssertTrue(pending.verificationExpirations(after: attempt).contains(attempt.addingTimeInterval(90)))
         try store.complete(request, batch: .init(failedDates: dates), now: attempt)
         XCTAssertNil(try store.read().widgetStatus(for: now, at: attempt))
-        XCTAssertEqual(try store.read().widgetStatus(for: now, at: now.addingTimeInterval(10800)),
-                       "A special schedule may apply")
+        XCTAssertTrue(try store.read().widgetStatus(for: now, at: now.addingTimeInterval(3600))?.hasPrefix("Check failed") == true)
         try publish(store, schedules: [], dates: dates, at: attempt.addingTimeInterval(60))
         XCTAssertNotEqual(try store.read().verificationRevision, pendingRevision,
                           "Completion must invalidate pending widget status even when timetable contents do not change")
@@ -421,17 +539,17 @@ final class SpecialScheduleFreshnessTests: XCTestCase {
 
     func testWidgetMissingVerificationNeverInventsLastCheck() {
         var snapshot = SpecialScheduleSnapshot()
-        XCTAssertEqual(snapshot.widgetStatus(for: now, at: now), "A special schedule may apply")
+        XCTAssertEqual(snapshot.widgetStatus(for: now, at: now), "Schedule not verified")
         for date in SpecialScheduleSnapshot.window(now) {
             snapshot.days[SpecialScheduleSnapshot.key(date)] = .init(lastSuccessAt: now.addingTimeInterval(60), failed: false)
         }
-        XCTAssertEqual(snapshot.widgetStatus(for: now, at: now), "A special schedule may apply")
+        XCTAssertEqual(snapshot.widgetStatus(for: now, at: now), "Schedule not verified")
     }
 
     func testAppUsesWidgetVerificationStatusWithoutDuplicateWarning() throws {
         let source = try String(contentsOfFile: "NextPATCOTrain/HomeDeparturesSection.swift", encoding: .utf8)
         XCTAssertTrue(source.contains(".widgetStatus(for: model.schedule.selectedScheduleDate, at: now)"))
-        XCTAssertTrue(source.contains("Text(scheduleStatus)"))
+        XCTAssertTrue(source.contains("Label(scheduleStatus, systemImage: \"exclamationmark.triangle\")"))
         XCTAssertFalse(source.contains("Schedule changes unverified"))
         XCTAssertFalse(source.contains("Schedule changes for this date could not be verified"))
         XCTAssertFalse(source.contains(".isVerified(for:"))

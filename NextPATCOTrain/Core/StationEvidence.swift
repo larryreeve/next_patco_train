@@ -195,7 +195,7 @@ struct NearestStationSelectionRequest: Sendable {
             switch self {
             case .denied: return "Location is off. Your route is unchanged."
             case .timedOut: return "Location update did not arrive in time. Your route is unchanged."
-            case .routeChanged: return "Route changed. Tap again to find the nearest station."
+            case .routeChanged: return "Route changed. Tap the location arrow again to find the nearest station."
             case .staleLocation: return "Location reading is too old. Your route is unchanged."
             case .inaccurateLocation: return "Location accuracy is too low to select a station. Your route is unchanged."
             case .ambiguousStation: return "Nearest station is unclear from your location. Your route is unchanged."

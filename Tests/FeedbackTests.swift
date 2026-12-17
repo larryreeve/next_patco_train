@@ -2,6 +2,27 @@ import XCTest
 @testable import PATCOLogic
 
 final class FeedbackTests: XCTestCase {
+    func testReportIncludesLatestSpecialScheduleFailure() {
+        let date = Date(timeIntervalSince1970: 100)
+        var schedules = SpecialScheduleSnapshot()
+        schedules.days["20261204"] = .init(lastAttemptAt: date, lastCheck:
+            .init(stage: "PDF validation failed", detail: "Missing station cell",
+                  sourceURL: URL(string: "https://example.com/schedule.pdf")))
+        let report = FeedbackDiagnostics.report(version: "1.5", osVersion: "27", snapshot: nil,
+            now: date, specialSchedules: schedules)
+        XCTAssertTrue(report.contains("20261204"))
+        XCTAssertTrue(report.contains("PDF validation failed"))
+        XCTAssertTrue(report.contains("Missing station cell"))
+        XCTAssertTrue(report.contains("https://example.com/schedule.pdf"))
+    }
+    func testDiagnosticsCanDescribeMissingSnapshotWithoutPersonalData() {
+        let report = FeedbackDiagnostics.report(version: "1.5.0 (113)", osVersion: "27",
+            snapshot: nil, now: Date(timeIntervalSince1970: 0))
+        XCTAssertTrue(report.contains("Shared departure snapshot: unavailable"))
+        XCTAssertTrue(report.contains("App: 1.5.0 (113)"))
+        XCTAssertFalse(report.contains("latitude"))
+        XCTAssertFalse(report.contains("longitude"))
+    }
     func testFeatureRequestCategoryIsPreservedInPayload() throws {
         let value = FeedbackSubmission(category: "Suggestion", message: "Add favorite stations", appVersion: "1.4.0 (72)", iosVersion: "27")
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(value)) as? [String: String])

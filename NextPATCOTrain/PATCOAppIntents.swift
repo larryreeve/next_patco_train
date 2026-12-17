@@ -311,7 +311,7 @@ private struct PATCOSiriScheduleService {
         }
 
         let minutesUntilDeparture = Int(floor(departure.departureDate.timeIntervalSinceNow / 60))
-        let spareMinutes = minutesUntilDeparture - travelMinutes - mode.stationBufferMinutes
+        let spareMinutes = minutesUntilDeparture - travelMinutes - SharedRouteStationTime.minutes(for: departure, driving: mode == .driving)
 
         if spareMinutes >= 5 {
             return .reachable(travelMinutes: travelMinutes, mode: mode)

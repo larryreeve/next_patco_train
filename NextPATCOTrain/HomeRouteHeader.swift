@@ -15,7 +15,6 @@ struct HomeRouteHeader<LocationControl: View>: View {
     let routeSummary: String
     let routeDetailSummary: String?
     let currentStationName: String?
-    let showLastTrain: () -> Void
     let reverseRoute: () -> Void
     let selectRoute: (_ originId: Station.ID?, _ destinationId: Station.ID?, _ destinationOnly: Bool) -> Void
     @ViewBuilder var locationControl: () -> LocationControl
@@ -28,6 +27,7 @@ struct HomeRouteHeader<LocationControl: View>: View {
                     isRouteExpanded.toggle()
                 }
             } label: {
+              HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(routeSummary)
                         .font(.title3.weight(.bold))
@@ -44,6 +44,11 @@ struct HomeRouteHeader<LocationControl: View>: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
+                Image(systemName: isRouteExpanded ? "chevron.up" : "chevron.down")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.74))
+                    .accessibilityHidden(true)
+              }
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
             }
@@ -61,22 +66,11 @@ struct HomeRouteHeader<LocationControl: View>: View {
             controlsLayout {
                 if SavedRoutesFeature.isAvailable && savedRouteStore.shortcutsEnabled {
                     SavedRouteShortcuts(store: savedRouteStore, stations: stations,
-                                        originId: originId, destinationId: destinationId,
-                                        showLastTrain: showLastTrain) { route in
+                                        originId: originId, destinationId: destinationId) { route in
                         selectRoute(route.originId, route.destinationId, false)
                     }
                 } else {
                     Spacer(minLength: 0)
-                    Menu {
-                        Button("Last train tonight", systemImage: "moon.stars", action: showLastTrain)
-                            .disabled(originId == nil || destinationId == nil || originId == destinationId)
-                            .accessibilityIdentifier("home.lastTrain")
-                    } label: {
-                        Image(systemName: "ellipsis").frame(width: 44, height: 44)
-                            .foregroundStyle(.white)
-                    }
-                    .accessibilityLabel("Route options")
-                    .accessibilityIdentifier("home.route.options")
                 }
 
                 HStack(spacing: 4) {
@@ -94,21 +88,6 @@ struct HomeRouteHeader<LocationControl: View>: View {
                 .accessibilityLabel("Reverse route")
                 .help("Reverse route")
 
-                Button {
-                    withAnimation(.snappy) {
-                        isRouteExpanded.toggle()
-                    }
-                } label: {
-                    Image(systemName: isRouteExpanded ? "checkmark" : "pencil")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(isRouteExpanded ? "Hide route controls" : "Change route")
-                .accessibilityIdentifier("home.route.edit")
-                .help(isRouteExpanded ? "Done editing route" : "Change route")
                 }
                 .fixedSize(horizontal: true, vertical: false)
             }

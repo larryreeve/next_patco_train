@@ -20,19 +20,21 @@ final class TripProgressStore: ObservableObject, JourneyProgressRecording {
     private let now: () -> Date
     private let geometry: PATCOTrackGeometry?
     private let recordDiagnostic: (String, String, DiagnosticContext) -> Void
+    private let customDiagnostic: Bool
     private var lastPersistedAt: Date?
     private let actions = MainActorSerialActions()
 
     init(defaults: UserDefaults? = nil, routes: JourneyRouteStore? = nil,
          geometry: PATCOTrackGeometry? = .bundled,
-         recordDiagnostic: @escaping (String, String, DiagnosticContext) -> Void = {
-             ArrivalDiagnostics.record($0, detail: $1, context: $2)
-         },
+         recordDiagnostic: ((String, String, DiagnosticContext) -> Void)? = nil,
          now: @escaping () -> Date = Date.init) {
         self.routes = routes ?? .live()
         self.now = now
         self.geometry = geometry
-        self.recordDiagnostic = recordDiagnostic
+        self.customDiagnostic = recordDiagnostic != nil
+        self.recordDiagnostic = recordDiagnostic ?? { title, detail, context in
+            ArrivalDiagnostics.record(title, detail: detail, context: context)
+        }
         self.defaults = defaults ?? Self.defaultPreferences
         let routes = self.routes
         let defaults = self.defaults
@@ -124,7 +126,7 @@ final class TripProgressStore: ObservableObject, JourneyProgressRecording {
         let key = session.key
         let newTrip = tripKey != key
         if newTrip { tripKey = key; progress = TripLocationProgress(); lastPersistedAt = nil }
-        let before = progress.diagnosticState
+        let before = customDiagnostic || DiagnosticCollection.arrivals.enabled ? progress.diagnosticState : nil
         var next = progress
         var scheduled = Dictionary(uniqueKeysWithValues: zip(ordered.dropFirst(), session.stops).map {
             ($0.0.id, $0.1.arrival)
@@ -134,7 +136,8 @@ final class TripProgressStore: ObservableObject, JourneyProgressRecording {
                      departure: session.departure, arrival: session.arrival, now: evaluatedAt,
                      stationArrivals: scheduled)
         var persistence = TripDiagnosticEvidence.Persistence.unchanged
-        defer {
+        func logEvidence() {
+            guard let before else { return }
             let context = DiagnosticContext.tripReading(location, stations: ordered, geometry: geometry,
                 session: session, revision: snapshot?.revision, now: evaluatedAt, scheduled: scheduled,
                 before: before, after: next.diagnosticState, persistence: persistence)
@@ -149,6 +152,7 @@ final class TripProgressStore: ObservableObject, JourneyProgressRecording {
                           decision: context.decision, rejectionReason: context.rejectionReason))
             }
         }
+        defer { logEvidence() }
         guard newTrip || next != progress else { return }
         let changedStations = next.detectedStationIds != progress.detectedStationIds
             || next.inferredStationIds != progress.inferredStationIds
