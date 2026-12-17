@@ -79,7 +79,7 @@ Release status:
 
 Current marketing version:
 
-- `1.5.0` on the approved release branch `version-1.5`.
+- Development starts at `1.6.0 (252)` on `version-1.6` for the app and widget. This is not an uploaded build. Preserve the approved 1.5 baseline on `version-1.5` and `v1.5.0`.
 - Show the marketing version from the app bundle in the Information sheet without the internal build number.
 
 Main screen title:
