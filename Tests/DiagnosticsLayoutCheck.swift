@@ -43,7 +43,7 @@ struct DiagnosticsLayoutCheck {
         XCTAssertTrue(survey.contains(".onDisappear { survey.stop"))
         XCTAssertTrue(survey.contains("if phase != .active { survey.stop"))
         XCTAssertTrue(survey.contains("guard scanning else { return }"))
-        XCTAssertTrue(survey.contains("static let captureLimit = 50_000"))
+        XCTAssertTrue(survey.contains("static let captureLimit = 250_000"))
         XCTAssertTrue(survey.contains("eventCount < Self.captureLimit"))
         XCTAssertTrue(survey.hasPrefix("#if PATCO_BLUETOOTH_ENABLED"))
         XCTAssertFalse(survey.contains("central.connect("))

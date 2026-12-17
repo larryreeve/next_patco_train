@@ -8,7 +8,7 @@ import UIKit
 // This observer never connects to peripherals or supplies evidence to trip tracking.
 @MainActor
 final class BluetoothSurvey: NSObject, ObservableObject, @preconcurrency CBCentralManagerDelegate {
-    static let captureLimit = 50_000
+    static let captureLimit = 250_000
     @Published private(set) var scanning = false
     @Published private(set) var requested = false
     @Published private(set) var status = "Not scanning"
@@ -64,6 +64,10 @@ final class BluetoothSurvey: NSObject, ObservableObject, @preconcurrency CBCentr
         guard requested else { return }
         startNetworkMonitoring()
         guard includeBluetooth else { return }
+        guard CBCentralManager.authorization == .allowedAlways else {
+            status = "Enable trip tracking to grant Bluetooth access for station detection"
+            return
+        }
         if central == nil {
             central = CBCentralManager(delegate: self, queue: .main,
                                        options: [CBCentralManagerOptionShowPowerAlertKey: false])
@@ -315,7 +319,15 @@ struct BluetoothSurveyView: View {
 
     var body: some View {
         List {
-            Section {
+            PATCOBrandedSection {
+                ForEach(BluetoothStationEvidence.undergroundStations.sorted(), id: \.self) { station in
+                    LabeledContent(station, value: BluetoothStationEvidence.unsupportedStations.contains(station)
+                        ? "No reliable signal yet" : "Signal registered")
+                }
+            } header: { Text("Experimental station coverage") } footer: {
+                Text("Registered signals use surveyed device IDs and exact manufacturer fingerprints. Reception varies by trip. Only directly detected stations are marked; missing stops and departure times are not inferred.")
+            }
+            PATCOBrandedSection {
                 LabeledContent("Bluetooth", value: survey.status)
                 LabeledContent("Cellular path", value: survey.cellularStatus)
                 LabeledContent("Network path", value: survey.networkStatus)
@@ -341,7 +353,7 @@ struct BluetoothSurveyView: View {
             } footer: {
                 Text("Opt-in, foreground-only research. Stops when this screen closes or the app becomes inactive. No effect on trip tracking. Unknown-UUID iBeacons may not appear. Network paths are not signal strength, tower identity, or proof of internet access.")
             }
-            Section("Station markers") {
+            PATCOBrandedSection("Station markers") {
                 Picker("Station", selection: $stationID) {
                     Text("Select station").tag("")
                     ForEach(stations) { station in Text(station.name).tag(station.id) }
@@ -358,7 +370,7 @@ struct BluetoothSurveyView: View {
                 }
                 ForEach(Array(survey.recent.enumerated()), id: \.offset) { _, marker in Text(marker).font(.footnote) }
             }
-            Section {
+            PATCOBrandedSection {
                 if survey.eventCount > 0 && !survey.requested {
                     Button {
                         do {
@@ -385,7 +397,7 @@ struct BluetoothSurveyView: View {
             } footer: {
                 Text("Stored locally, up to \(BluetoothSurvey.captureLimit.formatted()) events. Exports include network availability changes, nearby device identifiers, advertised names and data, Bluetooth signal strength, times, and manually selected stations. These may reveal travel history and nearby devices. No automatic upload. Stop before exporting.")
             }
-            Section(survey.requested ? "Connectivity" : "Last connectivity observations") {
+            PATCOBrandedSection(survey.requested ? "Connectivity" : "Last connectivity observations") {
                 ForEach(["cellular", "default"], id: \.self) { scope in
                     if let snapshot = survey.networkSnapshots[scope] {
                         VStack(alignment: .leading, spacing: 6) {
@@ -409,7 +421,7 @@ struct BluetoothSurveyView: View {
                 Text("Individual cellular towers, antenna identifiers, and cellular signal strength are not available.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
-            Section("Bluetooth devices") {
+            PATCOBrandedSection("Bluetooth devices") {
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     let excluded = survey.devices.values.filter {
                         $0.isExcluded(phonesAndTablets: survey.excludePhonesAndTablets, accessories: survey.excludeAccessories)
@@ -454,21 +466,17 @@ struct BluetoothSurveyView: View {
             }
         }
         .navigationTitle("Wireless Survey")
-        .navigationBarTitleDisplayMode(.inline)
+        .scrollContentBackground(.hidden)
+        .modifier(PATCOBrandedTabSurface())
         .toolbar(.visible, for: .navigationBar)
-        .alert(copySucceeded ? "Survey copied" : "Unable to copy survey", isPresented: $showCopyResult) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(copyMessage)
-        }
+        .patcoDialog(copySucceeded ? "Survey copied" : "Unable to copy survey",
+                     isPresented: $showCopyResult, message: copyMessage, cancel: "OK", action: {})
         .onDisappear { survey.stop(reason: "Survey screen closed") }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { survey.stop(reason: "App inactive or screen locked") }
         }
-        .alert("Delete all wireless survey records?", isPresented: $confirmClear) {
-            Button("Cancel", role: .cancel) {}
-            Button("Delete survey", role: .destructive) { survey.clear() }
-        }
+        .patcoDialog("Delete all wireless survey records?", isPresented: $confirmClear,
+                     confirm: "Delete survey", destructive: true, action: { survey.clear() })
     }
 
     private func deviceRow(_ device: SurveyDeviceSnapshot, at now: Date) -> some View {

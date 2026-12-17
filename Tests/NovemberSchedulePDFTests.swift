@@ -98,6 +98,12 @@ final class NovemberSchedulePDFTests: XCTestCase {
     }
 
     func testCommonValidationRejectsImplausibleJourneyAndAcceptsMidnight() throws {
+        for times in [Array(repeating: "08:00:00", count: 14),
+                      ["08:00:99"] + Array(repeating: "08:20:00", count: 13),
+                      ["08:00:50", "08:00:10"] + Array(repeating: "08:20:00", count: 12)] {
+            XCTAssertThrowsError(try PATCOSpecialScheduleLoader.validatePDFTrips([
+                .init(directionId: 0, stopTimes: times), .init(directionId: 1, stopTimes: times)]))
+        }
         let invalid = ["04:00:00"] + Array(repeating: "08:00:00", count: 13)
         XCTAssertThrowsError(try PATCOSpecialScheduleLoader.validatePDFTrips([
             .init(directionId: 0, stopTimes: invalid), .init(directionId: 1, stopTimes: invalid)]))

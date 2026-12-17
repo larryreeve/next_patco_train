@@ -4,7 +4,7 @@ import XCTest
 @testable import PATCOLogic
 
 final class ReleaseJourneyScenarioTests: XCTestCase {
-    private let now = ISO8601DateFormatter().date(from: "2026-11-25T12:00:00Z")!
+    private let now = ISO8601DateFormatter().date(from: "2026-12-09T12:00:00Z")!
 
     private func store() throws -> PATCOScheduleStore {
         let data = try Data(contentsOf: URL(fileURLWithPath: "NextPATCOTrain/Resources/patco_schedule.json"))

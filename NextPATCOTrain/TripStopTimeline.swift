@@ -2,6 +2,7 @@ import SwiftUI
 
 struct TripStopTimeline<DestinationAction: View>: View {
     let presentation: TripDetailPresentation
+    let lineStations: [Station]
     var bluetoothDetectedStations: Set<String> = []
     let onOpenStationInformation: (StationInformationDestination) -> Void
     @ViewBuilder var destinationAction: () -> DestinationAction
@@ -9,9 +10,12 @@ struct TripStopTimeline<DestinationAction: View>: View {
     var body: some View {
         LiveTimeline(interval: 30) { now in
             VStack(alignment: .leading, spacing: 12) {
-                Text(presentation.stopCountTitle(at: now))
-                    .font(.headline.weight(.bold))
-                    .foregroundStyle(Color.patcoSurfaceText)
+                stopsHeading(at: now)
+
+                Text("Scheduled times are for the train you selected.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
 
                 if let status = presentation.stationListLocationStatus(at: now) {
                     Label(status, systemImage: "location.slash")
@@ -23,31 +27,38 @@ struct TripStopTimeline<DestinationAction: View>: View {
 
                 let estimate = presentation.destinationEstimate(at: now)
                 let passed = presentation.displayedPassedStationIds(at: now)
+                let rows = presentation.timelineStations(on: lineStations)
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(presentation.scheduledStops.enumerated()), id: \.element.id) { index, stop in
+                    ForEach(rows) { row in
+                        let station = row.station
+                        let isDestination = station.id == presentation.departure.destination.id
+                        let wasPassed = passed.contains(station.id)
+                        let detected = presentation.detectedStationIds.contains(station.id)
+                        let bluetoothDetected = bluetoothDetectedStations.contains(station.name)
                         StopTimelineRow(
-                            stop: stop,
-                            observedDepartureText: presentation.observedDepartureText(for: stop),
-                            timeText: presentation.timeText(
-                                for: stop, isFinalStop: index == presentation.scheduledStops.count - 1),
-                            estimatedArrivalText: passed.contains(stop.station.id)
+                            station: station,
+                            isSkipped: row.scheduledStop == nil,
+                            observedDepartureText: row.scheduledStop.flatMap {
+                                presentation.observedDepartureText(for: $0) ?? presentation.bluetoothPassageText(for: $0)
+                            },
+                            timeText: row.scheduledStop.map { presentation.timeText(for: $0, isFinalStop: isDestination) },
+                            estimatedArrivalText: wasPassed || presentation.bluetoothArrivalDates[station.name] != nil
                                 ? nil
-                                : presentation.estimatedArrivalText(for: stop, estimate: estimate, at: now),
-                            isLast: index == presentation.scheduledStops.count - 1,
-                            isDestination: index == presentation.scheduledStops.count - 1,
-                            isDetected: presentation.detectedStationIds.contains(stop.station.id),
-                            isBluetoothDetected: bluetoothDetectedStations.contains(stop.station.name),
-                            isInferred: passed.contains(stop.station.id)
-                                && !presentation.detectedStationIds.contains(stop.station.id),
+                                : row.scheduledStop.flatMap { presentation.estimatedArrivalText(for: $0, estimate: estimate, at: now) },
+                            isLast: row.id == rows.last?.id,
+                            isDestination: isDestination,
+                            isDetected: detected,
+                            isInferredPassed: wasPassed && !detected && !bluetoothDetected,
+                            isBluetoothDetected: bluetoothDetected,
                             onOpenStationInformation: { url in
                                 onOpenStationInformation(
                                     StationInformationDestination(
-                                        stationName: stop.station.name,
+                                        station: station,
                                         url: url
                                     ))
                             }
                         )
-                        if index == presentation.scheduledStops.count - 1 {
+                        if isDestination {
                             destinationAction()
                                 .padding(.leading, 46)
                         }
@@ -59,18 +70,46 @@ struct TripStopTimeline<DestinationAction: View>: View {
             }
         }
     }
+    private func stopsHeading(at now: Date) -> some View {
+        let count = Text(presentation.stopCountTitle(at: now))
+            .font(.headline.bold())
+            .foregroundStyle(Color.patcoSurfaceText)
+        return Group {
+            if let stop = presentation.nextStop(at: now),
+               let label = presentation.nextStopSummaryLabel(at: now) {
+                let alreadyShowsEstimate = presentation.stationListLocationStatus(at: now)
+                    == "Location unavailable · Progress estimated"
+                let shortLabel = label == "Next stop" || alreadyShowsEstimate ? "Next" : "Expected next"
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    count
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .layoutPriority(1)
+                    Spacer(minLength: 0)
+                    Text("\(shortLabel): \(stop.station.name)")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Color.patcoWine)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
+            } else {
+                count
+            }
+        }
+    }
 }
 
 private struct StopTimelineRow: View {
-    let stop: TripDetailStop
+    let station: Station
+    let isSkipped: Bool
     let observedDepartureText: String?
-    let timeText: String
+    let timeText: String?
     let estimatedArrivalText: String?
     let isLast: Bool
     let isDestination: Bool
     let isDetected: Bool
+    let isInferredPassed: Bool
     let isBluetoothDetected: Bool
-    let isInferred: Bool
     let onOpenStationInformation: (URL) -> Void
 
     var body: some View {
@@ -87,21 +126,29 @@ private struct StopTimelineRow: View {
                 rowContent
             }
         }
-        .accessibilityIdentifier(isInferred ? "trip.stop.inferred.\(stop.station.id)" : "trip.stop.\(stop.station.id)")
+        .accessibilityIdentifier("trip.stop.\(station.id)")
     }
 
     private var rowContent: some View {
         HStack(alignment: .top, spacing: 14) {
             VStack(spacing: 0) {
                 Group {
-                    if isBluetoothDetected && !isDetected {
-                        Image(systemName: "antenna.radiowaves.left.and.right")
-                            .font(.system(size: 18))
+                    if isSkipped {
+                        Image(systemName: "xmark.circle")
+                            .font(.system(size: 22))
+                            .foregroundStyle(Color.patcoSurfaceText.opacity(0.65))
+                    } else if isBluetoothDetected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 22))
                             .foregroundStyle(.teal)
-                    } else if isDetected || isInferred {
-                        Image(systemName: isDetected ? "checkmark.circle.fill" : "checkmark.circle")
+                            .accessibilityIdentifier("trip.stop.bluetooth.\(station.id)")
+                    } else if isDetected {
+                        Image(systemName: "checkmark.circle.fill")
                             .font(.system(size: 22))
                             .foregroundStyle(Color.patcoAccent)
+                    } else if isInferredPassed {
+                        Circle()
+                            .fill(Color.patcoSurfaceText.opacity(0.45))
                     } else {
                         Circle()
                             .fill(Color.patcoRow)
@@ -109,28 +156,22 @@ private struct StopTimelineRow: View {
                     }
                 }
                     .frame(width: 22, height: 22)
+                    .accessibilityHidden(isSkipped)
                     .accessibilityLabel(
                         isDetected
                             ? "Passed, confirmed by location"
                             : isBluetoothDetected ? "Bluetooth signal detected near station; arrival not confirmed"
-                            : isInferred ? "Estimated passed" : "Station not yet detected")
+                            : isInferredPassed ? "Passed, inferred from trip progress" : "Station not yet detected")
 
             }
 
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(stop.station.name)
+                    Text(station.name)
+                        .strikethrough(isSkipped)
                         .font(.title3.weight(isDestination ? .bold : .semibold))
-                        .foregroundStyle(Color.patcoSurfaceText.opacity((isDetected || isInferred) ? 0.65 : 1))
+                        .foregroundStyle(Color.patcoSurfaceText.opacity(!isSkipped && (isDetected || isInferredPassed) ? 0.65 : 1))
                         .fixedSize(horizontal: false, vertical: true)
-
-                    if isBluetoothDetected {
-                        Text("Bluetooth detected")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.teal)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .accessibilityIdentifier("trip.stop.bluetooth.\(stop.station.id)")
-                    }
 
                     if let estimatedArrivalText {
                         Text(estimatedArrivalText)
@@ -139,6 +180,11 @@ private struct StopTimelineRow: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
+                    if isInferredPassed && !isSkipped && observedDepartureText == nil {
+                        Text("Passed (estimated)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                     if let observedDepartureText {
                         Text(observedDepartureText)
                             .font(.caption.monospacedDigit())
@@ -146,10 +192,17 @@ private struct StopTimelineRow: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
-                    Text("Selected train: \(isDestination ? "arrival" : "departure") \(timeText)")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(Color.patcoSurfaceText.opacity(0.65))
-                        .fixedSize(horizontal: false, vertical: true)
+                    if isSkipped {
+                        Text("Train does not stop")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.patcoSurfaceText.opacity(0.75))
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else if let timeText {
+                        Text("Scheduled \(isDestination ? "arrival" : "departure") \(timeText)")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(Color.patcoSurfaceText.opacity(0.65))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
 
                     if isDestination {
                         Text("Destination")
@@ -202,7 +255,7 @@ private struct StopTimelineRow: View {
     }
 
     private var stationURL: URL? {
-        guard let url = URL(string: stop.station.url),
+        guard let url = URL(string: station.url),
             let scheme = url.scheme?.lowercased(),
             scheme == "https" || scheme == "http"
         else {

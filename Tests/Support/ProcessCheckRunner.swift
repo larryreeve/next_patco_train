@@ -19,6 +19,7 @@ enum ProcessCheckRunner {
             compiler.currentDirectoryURL = root
             compiler.arguments = ["swiftc", "-module-cache-path", output.appendingPathComponent("modules").path]
                 + sources + ["NextPATCOTrain/PATCOModels.swift", "NextPATCOTrain/JourneyCoordinator.swift",
+                    "NextPATCOTrain/PATCOSpecialScheduleProvider.swift",
                     "NextPATCOTrain/SharedRoutePersistence.swift", "Tests/Support/SourceInspection.swift",
                     "Tests/Support/ProcessCheckMain.swift"]
                 + checks.map { "Tests/" + $0 + ".swift" }

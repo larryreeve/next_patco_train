@@ -16,6 +16,10 @@ final class PATCOScheduleStore {
     private var stationById: [String: Station] = [:]
     private var calendar = Calendar(identifier: .gregorian)
 
+    private var appliedSchedules: [PATCOSpecialSchedule]?
+    private var appliedDay: Date?
+    @ObservationIgnored private var departureCache: (origin: Station, destination: Station, day: Date, removed: Bool, rows: [Departure])?
+
     init() {
         calendar.timeZone = TimeZone(identifier: "America/New_York") ?? .current
         load()
@@ -35,6 +39,8 @@ final class PATCOScheduleStore {
     }
 
     func load() {
+        departureCache = nil
+        appliedSchedules = nil
         do {
             let selected = try PATCOFeedCache.preferredSchedule(cached: PATCOFeedCache.loadCached(), bundled: {
                 guard let url = Bundle.main.url(forResource: "patco_schedule", withExtension: "json") else {
@@ -111,6 +117,11 @@ final class PATCOScheduleStore {
     }
 
     func applySpecialSchedules(_ schedules: [PATCOSpecialSchedule]) {
+        let day = calendar.startOfDay(for: Date())
+        guard appliedDay != day || appliedSchedules != schedules else { return }
+        appliedDay = day
+        appliedSchedules = schedules
+        departureCache = nil
         specialFeedsByDateKey = [:]
         specialSchedulesByDateKey = [:]
 
@@ -184,6 +195,8 @@ final class PATCOScheduleStore {
     }
 
     func clearSpecialSchedule() {
+        departureCache = nil
+        appliedSchedules = nil
         specialFeedsByDateKey = [:]
         specialSchedulesByDateKey = [:]
         feed = baseFeed
@@ -203,6 +216,16 @@ final class PATCOScheduleStore {
     ) -> [Departure] {
         guard let feed else { return [] }
 
+        // Cache one complete calendar window for repeated app queries, never a limited result.
+        let day = calendar.startOfDay(for: date)
+        func slice(_ rows: [Departure]) -> [Departure] {
+            let remaining = rows.drop(while: { $0.departureDate < date })
+            return Array(remaining.prefix(limit ?? remaining.count))
+        }
+        if let cached = departureCache, cached.day == day, cached.origin == origin,
+           cached.destination == destination, cached.removed == includingRemovedSpecialScheduleDepartures {
+            return slice(cached.rows)
+        }
         let standardDepartures = standardScheduleDepartures(from: origin, to: destination, after: date)
         var results: [Departure] = []
         for dayOffset in -1...1 {
@@ -251,15 +274,14 @@ final class PATCOScheduleStore {
                 )
             } ?? dayResults
 
-            results.append(contentsOf: comparedDayResults.filter { $0.departureDate >= date })
+            results.append(contentsOf: comparedDayResults)
         }
 
         results.sort { $0.departureDate < $1.departureDate }
-        if let limit {
-            return Array(results.prefix(limit))
+        if limit == nil {
+            departureCache = (origin, destination, day, includingRemovedSpecialScheduleDepartures, results)
         }
-
-        return results
+        return slice(results)
     }
 
     private func feedForServiceDate(_ serviceDate: Date) -> PATCOFeed? {

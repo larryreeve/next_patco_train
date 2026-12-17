@@ -40,6 +40,7 @@ extension Color {
     static let patcoRail = Color(red: 0.15, green: 0.18, blue: 0.21)
     static let patcoGold = Color(red: 1.0, green: 0.73, blue: 0.22)
     static let patcoCream = Color(red: 0.98, green: 0.95, blue: 0.90)
+    static let patcoSheet = Color(red: 251.0 / 255, green: 248.0 / 255, blue: 243.0 / 255)
     static let patcoAlertBackground = Color(red: 0.22, green: 0.12, blue: 0.08)
     static let patcoPlum = Color(red: 0.48, green: 0.16, blue: 0.38)
 }

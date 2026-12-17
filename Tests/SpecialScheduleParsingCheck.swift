@@ -48,7 +48,8 @@ struct SpecialScheduleParsingCheck {
         XCTAssertTrue(refreshSource.contains("await schedule.specialSchedules.refreshNow"))
         XCTAssertTrue(refreshSource.contains("await refreshScheduleFeed()"))
         XCTAssertTrue(refreshSource.components(separatedBy: "await schedule.specialSchedules.refreshNow").count == 2)
-        XCTAssertTrue(contentSource.contains("Timer.publish(every: 60"), "Polling must permit short failure retries; the cache throttles successful checks")
+        XCTAssertTrue(contentSource.contains("if now.addingTimeInterval(1) >= nextScheduleCheck"))
+        XCTAssertTrue(contentSource.contains("nextScheduleCheck = now.addingTimeInterval(60)"), "Permit short failure retries")
         let blocker = RefreshBlocker()
         let timedOut = await SpecialScheduleRefreshDeadline.wait(nanoseconds: 10_000_000) {
             await blocker.wait()

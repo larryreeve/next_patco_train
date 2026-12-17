@@ -9,6 +9,7 @@ struct NextPATCOTrainApp: App {
         if ProcessInfo.processInfo.arguments.contains("-arrivalScreenPreview") { return }
         if ProcessInfo.processInfo.arguments.contains("-scheduleWarningPreview") { return }
         #endif
+        SharedSpecialScheduleCache.appScheduleReload = { WidgetReloadCoordinator.shared.sendReload($0, batch: true) }
         PATCOAppShortcuts.updateAppShortcutParameters()
         DestinationRegionMonitor.shared.start()
     }

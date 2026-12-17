@@ -24,7 +24,11 @@ enum TripTrackingController {
     static func cancel(key: String, departure: Departure, locationProvider: LocationProvider,
                        tripProgress: TripProgressStore = .shared) async -> String? {
         await commands.run {
-            await cancelNow(key: key, locationProvider: locationProvider, tripProgress: tripProgress)
+            let message = await cancelNow(key: key, locationProvider: locationProvider, tripProgress: tripProgress)
+            if message == nil {
+                DepartureReminders.shared.endTrip(departure: departure.departureDate, origin: departure.origin.name, destination: departure.destination.name)
+            }
+            return message
         }
     }
 
@@ -37,9 +41,14 @@ enum TripTrackingController {
     }
 
     static func confirmArrival(departure: Departure, locationProvider: LocationProvider,
-                               tripProgress: TripProgressStore = .shared) async -> SharedRouteCoordinator.Route? {
+                               tripProgress: TripProgressStore = .shared,
+                               expectedJourneyKey: String? = nil) async -> SharedRouteCoordinator.Route? {
         await commands.run {
-            await confirmArrivalNow(departure: departure, locationProvider: locationProvider, tripProgress: tripProgress)
+            if let expectedJourneyKey {
+                guard let session = tripProgress.session, session.key == expectedJourneyKey,
+                      session.isActive() else { return nil }
+            }
+            return await confirmArrivalNow(departure: departure, locationProvider: locationProvider, tripProgress: tripProgress)
         }
     }
 
@@ -48,6 +57,7 @@ enum TripTrackingController {
         guard let result = await actions(locationProvider: locationProvider, tripProgress: tripProgress)
             .arrive(originId: departure.origin.id, destinationId: departure.destination.id) else { return nil }
         Task { await PATCOLiveActivityStarter.endActivities(arrivingAt: departure.destination.name, tripProgress: tripProgress) }
+        DepartureReminders.shared.endTrip(departure: departure.departureDate, origin: departure.origin.name, destination: departure.destination.name)
         return result
     }
 

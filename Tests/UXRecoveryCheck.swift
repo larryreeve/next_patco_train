@@ -76,9 +76,10 @@ struct UXRecoveryCheck {
         XCTAssertTrue(route.hasChanges(name: "Work", originId: "1", destinationId: "14"))
         XCTAssertTrue(route.hasChanges(name: "", originId: "2", destinationId: "14"))
         let content = try SourceInspection.home()
-        XCTAssertTrue(content.contains("if !model.visibleAlerts.isEmpty {"))
+        XCTAssertTrue(content.contains("if !routeAlerts.isEmpty {"))
         XCTAssertTrue(!content.contains("Service alerts could not be checked."))
         XCTAssertTrue(!content.contains("if let error = alertProvider.errorMessage"))
+        XCTAssertTrue(content.contains("model.visibleAlerts.relevant(to: routeStops"))
         let alertsView = try String(contentsOfFile: "NextPATCOTrain/HomeAlertsView.swift", encoding: .utf8)
         XCTAssertTrue(alertsView.contains("ForEach(alerts)"))
         XCTAssertTrue(!alertsView.contains("alerts.prefix(3)"))
@@ -88,7 +89,7 @@ struct UXRecoveryCheck {
         let editor = try String(contentsOfFile: "NextPATCOTrain/SavedRoutesView.swift", encoding: .utf8)
         XCTAssertTrue(editor.contains(".interactiveDismissDisabled(hasUnsavedChanges)"))
         XCTAssertTrue(editor.contains("if hasUnsavedChanges { showsDiscardConfirmation = true }"))
-        XCTAssertTrue(editor.contains("Button(\"Keep editing\", role: .cancel)"))
+        XCTAssertTrue(editor.contains("cancel: \"Keep editing\""))
         print("UX recovery checks passed: cached alerts, offline state, retry, all alerts, spoken dates/DST, unsaved edits")
     }
 }

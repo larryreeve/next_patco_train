@@ -3,6 +3,87 @@ import CoreLocation
 import Foundation
 import Darwin
 
+// Only gate already validated display text. Never return an older, conflicting location.
+struct SafetyLocationDisplay {
+    struct Reading: Equatable {
+        let text: String
+        let timestamp: Date
+    }
+
+    private var confirmed: Reading?
+    private var pending: Reading?
+    private var interrupted = false
+
+    mutating func observe(_ reading: Reading?) -> String? {
+        guard let reading else {
+            pending = nil
+            interrupted = confirmed != nil
+            return nil
+        }
+        if let confirmed {
+            guard reading.timestamp >= confirmed.timestamp else {
+                interrupted = true
+                pending = nil
+                return nil
+            }
+            // After a brief loss, one matching fix can be a momentary rebound.
+            // A repeated render of the same fix is not independent evidence.
+            if (interrupted || reading.text != confirmed.text),
+               reading.timestamp.timeIntervalSince(confirmed.timestamp) <= LocationThresholds.Station.maximumAge {
+                interrupted = true
+                guard reading.timestamp > confirmed.timestamp else { return nil }
+                if let pending, reading.timestamp <= pending.timestamp { return nil }
+                guard let pending, pending.text == reading.text,
+                      reading.timestamp > pending.timestamp else {
+                    self.pending = reading
+                    return nil
+                }
+            }
+        }
+        confirmed = reading
+        interrupted = false
+        pending = nil
+        return reading.text
+    }
+}
+
+// Display-only continuity. Never feed a retained fix back into journey tracking.
+struct SafetyFixContinuity {
+    private(set) var anchor: CLLocation?
+
+    mutating func observe(_ fix: CLLocation) {
+        if let anchor, fix.timestamp < anchor.timestamp { return }
+        guard CLLocationCoordinate2DIsValid(fix.coordinate), fix.horizontalAccuracy > 0 else {
+            anchor = nil
+            return
+        }
+        let speedKnown = fix.speed >= 0 && fix.speedAccuracy >= 0
+        let stopped = speedKnown && fix.speed + fix.speedAccuracy <= 1
+        let moving = speedKnown && fix.speed - fix.speedAccuracy >= 2
+        let headingKnown = (0..<360).contains(fix.course) && (0...20).contains(fix.courseAccuracy)
+        if fix.horizontalAccuracy <= LocationThresholds.Station.maximumAccuracy &&
+            (stopped || (moving && headingKnown)) {
+            anchor = fix
+            return
+        }
+        guard let prior = anchor else { return }
+        let elapsed = fix.timestamp.timeIntervalSince(prior.timestamp)
+        let wasMoving = prior.speed - prior.speedAccuracy >= 2
+        let maxTravel = (prior.speed + prior.speedAccuracy) * elapsed
+        if elapsed > 5 || (speedKnown && !(wasMoving ? moving : stopped))
+            || fix.distance(from: prior) > maxTravel + prior.horizontalAccuracy + fix.horizontalAccuracy
+            || (wasMoving && headingKnown && cos((fix.course - prior.course) * .pi / 180) < 0.866) {
+            anchor = nil
+        }
+    }
+
+    func fallback(after latest: CLLocation, at now: Date) -> CLLocation? {
+        guard let anchor, latest.timestamp > anchor.timestamp, latest.timestamp <= now,
+              (0...5).contains(now.timeIntervalSince(anchor.timestamp)) else { return nil }
+        return anchor
+    }
+}
+
 /// Separate budgets are intentional: guidance may use a coarser fix than station evidence.
 enum LocationThresholds {
     enum Guidance {
@@ -80,8 +161,9 @@ enum LocationDiagnosticFormatting {
 }
 
 enum PhoneLocationPresentation {
+    static let maximumAge: TimeInterval = 30
     static func current(_ location: CLLocation?, now: Date = Date()) -> CLLocation? {
-        guard let location, LocationGuidancePolicy.isUsable(location, maxAge: 30, now: now) else { return nil }
+        guard let location, LocationGuidancePolicy.isUsable(location, maxAge: maximumAge, now: now) else { return nil }
         return location
     }
 

@@ -76,6 +76,7 @@ struct SharedRouteCheck {
         let diagnosticDefaults = UserDefaults(suiteName: diagnosticSuite)!
         defer { diagnosticDefaults.removePersistentDomain(forName: diagnosticSuite) }
         precondition(SharedDiagnosticState.snapshot(for: .app, defaults: diagnosticDefaults) == nil)
+        diagnosticDefaults.set(true, forKey: DiagnosticCollection.snapshots.key)
         SharedDiagnosticState.record(.app, origin: stations[0], destination: stations[1], revision: 1,
                                      at: now, defaults: diagnosticDefaults)
         SharedDiagnosticState.record(.homeScreen, origin: stations[1], destination: stations[0], revision: 2,

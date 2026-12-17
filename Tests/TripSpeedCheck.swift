@@ -54,11 +54,12 @@ struct TripSpeedCheck {
         }
         XCTAssertTrue(!tracks.isNearTrack(position(39.95, -75.20)), "Off-route city location must not show speed")
         let data = try Data(contentsOf: URL(fileURLWithPath: "NextPATCOTrain/Resources/patco_schedule.json"))
-        let store = PATCOScheduleStore(feed: try JSONDecoder().decode(PATCOFeed.self, from: data))
-        let origin = store.stations.first { $0.name == "Ashland" }!
-        let destination = store.stations.first { $0.name == "15/16th and Locust" }!
-        let start = PATCOClock.calendar.date(from: DateComponents(year: 2026, month: 11, day: 25))!
-        let trip = store.departures(from: origin, to: destination, after: start, limit: 1).first!
+        let feed = try JSONDecoder().decode(PATCOFeed.self, from: data)
+        let store = PATCOScheduleStore(feed: feed)
+        let origin = try XCTUnwrap(store.stations.first { $0.name == "Ashland" })
+        let destination = try XCTUnwrap(store.stations.first { $0.name == "15/16th and Locust" })
+        let start = try TripDetailPresentationCheck.weekday(in: feed)
+        let trip = try XCTUnwrap(store.departures(from: origin, to: destination, after: start, limit: 1).first)
         let url = URL(string: "patconext://departure?origin=\(origin.id)&destination=\(destination.id)&departure=\(trip.departureDate.timeIntervalSince1970)")!
         let link = DepartureDeepLink(url: url)!
         XCTAssertTrue(store.departure(matching: link)?.departureDate == trip.departureDate,

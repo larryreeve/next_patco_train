@@ -13,6 +13,7 @@ final class WidgetLocationProvider: NSObject, CLLocationManagerDelegate {
     private let requestStartedAt = Date()
     private var continuation: CheckedContinuation<CLLocation?, Never>?
     private var timeoutTask: Task<Void, Never>?
+    private var refinementTask: Task<Void, Never>?
     private var fallbackLocation: CLLocation?
     private var failureReason = "No usable fix"
 
@@ -24,15 +25,22 @@ final class WidgetLocationProvider: NSObject, CLLocationManagerDelegate {
     }
 
     static func currentLocation(
-        allowsCachedFallback: Bool = true,
+        manual: Bool = false,
+        timeoutSeconds: UInt64 = 8,
         diagnosticRunID: UUID? = nil
     ) async -> CLLocation? {
         guard WidgetReachabilitySettings.isEnabled else { return nil }
-        let allowsFallback = allowsCachedFallback && !SharedCurrentLocationCache.freshLocationRequired
+        // Never attach a tap to a throttled automatic request or an older manual fix.
+        if manual {
+            return await requestSharedLocation(allowsCachedFallback: false, manual: true,
+                                               timeoutSeconds: timeoutSeconds,
+                                               diagnosticRunID: diagnosticRunID)
+        }
+        let allowsFallback = !SharedCurrentLocationCache.freshLocationRequired
         if let pending = pendingLocations[allowsFallback] { return await pending.value }
         let task = Task { @MainActor in
             await requestSharedLocation(allowsCachedFallback: allowsFallback,
-                manual: !allowsCachedFallback, diagnosticRunID: diagnosticRunID)
+                manual: false, timeoutSeconds: timeoutSeconds, diagnosticRunID: diagnosticRunID)
         }
         pendingLocations[allowsFallback] = task
         defer { pendingLocations[allowsFallback] = nil }
@@ -41,6 +49,7 @@ final class WidgetLocationProvider: NSObject, CLLocationManagerDelegate {
 
     private static func requestSharedLocation(allowsCachedFallback: Bool,
                                               manual: Bool,
+                                              timeoutSeconds: UInt64 = 8,
                                               diagnosticRunID: UUID?) async -> CLLocation? {
         guard WidgetReachabilitySettings.isEnabled else { return nil }
         let startedAt = Date()
@@ -49,14 +58,15 @@ final class WidgetLocationProvider: NSObject, CLLocationManagerDelegate {
         let cachedLocation = effectiveAllowsCachedFallback
             ? SharedCurrentLocationCache.location(maxAge: 15 * 60)
             : nil
-        let provider = WidgetLocationProvider(allowsCachedFallback: effectiveAllowsCachedFallback)
+        let provider = WidgetLocationProvider(allowsCachedFallback: false)
         guard provider.manager.authorizationStatus == .authorizedAlways
                 || provider.manager.authorizationStatus == .authorizedWhenInUse else {
             SharedCurrentLocationCache.clear()
             WidgetRefreshState.recordLocationOutcome(available: false)
             return nil
         }
-        if let cachedLocation, LocationGuidancePolicy.isUsable(cachedLocation, now: startedAt) {
+        if let cachedLocation, WidgetTimelinePolicy.reusableAutomaticFix(cachedLocation, now: startedAt) {
+            WidgetRefreshHealth.current?.update { $0.gps = "Cached" }
             WidgetRefreshState.recordLocationOutcome(available: true)
             if let diagnosticRunID {
                 let age = Int(startedAt.timeIntervalSince(cachedLocation.timestamp))
@@ -71,20 +81,31 @@ final class WidgetLocationProvider: NSObject, CLLocationManagerDelegate {
         let attemptDefaults = UserDefaults(suiteName: "group.com.rhome.patconext")
         let attemptKey = "widgetLocationLastAttemptAt"
         let lastAttempt = attemptDefaults?.object(forKey: attemptKey) as? Date
-        let lastSuccessfulLocation = cachedLocation.flatMap {
-            LocationGuidancePolicy.isUsable($0, now: $0.timestamp) ? $0.timestamp : nil
-        }
-        guard WidgetTimelinePolicy.shouldAttemptLocation(lastAttempt: lastAttempt, now: startedAt,
-                                                        manual: manual, lastSuccessfulLocation: lastSuccessfulLocation) else {
-            WidgetRefreshState.recordLocationOutcome(available: false)
+        // Only debounce bursts of failed automatic reads. A full 3-5 minute throttle
+        // would suppress the one-minute approach and station confirmation requests.
+        if !manual, let lastAttempt, (0..<20).contains(startedAt.timeIntervalSince(lastAttempt)),
+           WidgetRefreshState.hasRecentLocationFailure, (cachedLocation?.speed ?? -1) <= 0.5 {
             if let diagnosticRunID {
                 SharedWidgetDiagnostics.recordLocation("Automatic GPS retry deferred; using cached location",
                     duration: Date().timeIntervalSince(startedAt), for: diagnosticRunID)
             }
-            return cachedLocation
+            return nil
         }
-        attemptDefaults?.set(startedAt, forKey: attemptKey)
-        let requestedLocation = await provider.requestLocation()
+        if !manual { attemptDefaults?.set(startedAt, forKey: attemptKey) }
+        // Automatic fallback is chosen by the timeline, never relabeled as a fresh fix.
+        let claim = effectiveAllowsCachedFallback ? await SharedRefreshClaim.acquire(.location) : nil
+        defer { claim?.release() }
+        guard !Task.isCancelled, WidgetReachabilitySettings.isEnabled,
+              LocationInteractionPolicy.isAuthorized(provider.manager.authorizationStatus) else { return nil }
+        if effectiveAllowsCachedFallback {
+            if let shared = SharedCurrentLocationCache.automaticFix(at: Date()) {
+                WidgetRefreshHealth.current?.update { $0.gps = "Cached" }
+                WidgetRefreshState.recordLocationOutcome(available: true)
+                return shared
+            }
+            // No usable result arrived from the app. Keep the widget's bounded fallback.
+        }
+        let requestedLocation = await provider.requestLocation(timeoutSeconds: timeoutSeconds)
         WidgetRefreshState.recordLocationOutcome(available: requestedLocation.map {
             LocationGuidancePolicy.isUsable($0, maxAge: 180)
         } ?? false)
@@ -93,10 +114,8 @@ final class WidgetLocationProvider: NSObject, CLLocationManagerDelegate {
             SharedCurrentLocationCache.clear()
             return nil
         }
-        let bestLocation = [requestedLocation, cachedLocation]
-            .compactMap { $0 }
-            .max { $0.timestamp < $1.timestamp }
-        if let bestLocation {
+        let bestLocation = requestedLocation
+        if let bestLocation, LocationGuidancePolicy.isUsable(bestLocation, maxAge: 180) {
             SharedCurrentLocationCache.save(bestLocation)
         }
         if let diagnosticRunID {
@@ -118,18 +137,18 @@ final class WidgetLocationProvider: NSObject, CLLocationManagerDelegate {
         return bestLocation
     }
 
-    private func requestLocation() async -> CLLocation? {
+    private func requestLocation(timeoutSeconds: UInt64) async -> CLLocation? {
         await withCheckedContinuation { continuation in
             self.continuation = continuation
             self.fallbackLocation = self.allowsCachedFallback
                 ? usableFallback(from: manager.location)
                 : nil
             self.timeoutTask = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: 8_000_000_000)
-                await MainActor.run {
-                    self?.failureReason = "Timed out"
-                    self?.finish(with: self?.fallbackLocation)
-                }
+                do { try await Task.sleep(nanoseconds: timeoutSeconds * 1_000_000_000) }
+                catch { return }
+                guard let self, self.continuation != nil else { return }
+                self.failureReason = "Timed out"
+                self.finish(with: self.fallbackLocation)
             }
 
             switch manager.authorizationStatus {
@@ -176,10 +195,26 @@ final class WidgetLocationProvider: NSObject, CLLocationManagerDelegate {
                 }
                 .max { $0.timestamp < $1.timestamp }
             if let freshLocation {
+                if freshLocation.horizontalAccuracy > 50 && freshLocation.speed <= 0.5 {
+                    if refinementTask == nil {
+                        fallbackLocation = freshLocation
+                        refinementTask = Task { [weak self = self] in
+                            do { try await Task.sleep(nanoseconds: 1_200_000_000) }
+                            catch { return }
+                            guard let self else { return }
+                            self.finish(with: self.fallbackLocation)
+                        }
+                    } else if let previous = fallbackLocation,
+                              freshLocation.horizontalAccuracy < previous.horizontalAccuracy {
+                        fallbackLocation = freshLocation
+                    }
+                    return
+                }
                 finish(with: freshLocation)
                 return
             }
 
+            guard refinementTask == nil else { return }
             // A manual request may retain a new imprecise fix, but never an old cached one.
             let candidates = locations.filter {
                 $0.horizontalAccuracy > 0 && $0.horizontalAccuracy <= 1_000
@@ -218,6 +253,8 @@ final class WidgetLocationProvider: NSObject, CLLocationManagerDelegate {
         guard let continuation else { return }
 
         timeoutTask?.cancel()
+        refinementTask?.cancel()
+        refinementTask = nil
         timeoutTask = nil
         self.continuation = nil
         manager.stopUpdatingLocation()

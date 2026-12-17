@@ -55,7 +55,7 @@ final class PATCOSpecialScheduleProvider {
 }
 
 struct PATCOSpecialScheduleLoader {
-    private static let schedulesURL = URL(string: "https://www.ridepatco.org/schedules/schedules.asp")!
+    static let schedulesURL = URL(string: "https://www.ridepatco.org/schedules/schedules.asp")!
 
     static func specialSchedule(for date: Date, calendar: Calendar) async throws -> PATCOSpecialSchedule? {
         try await specialSchedules(for: [date], calendar: calendar).first
@@ -210,6 +210,7 @@ struct PATCOSpecialScheduleLoader {
     private static func checkedSpecialSchedule(_ link: SpecialScheduleLink) async throws -> (PATCOSpecialSchedule, SpecialScheduleCheck) {
         let pdfRequest = URLRequest(url: link.url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 18)
         let pdfData: Data
+        let tag: String?
         do {
             let (data, response) = try await URLSession.shared.data(for: pdfRequest)
             guard let httpResponse = response as? HTTPURLResponse, 200..<300 ~= httpResponse.statusCode else {
@@ -217,17 +218,24 @@ struct PATCOSpecialScheduleLoader {
                 throw URLError(.badServerResponse, userInfo: [NSLocalizedDescriptionKey: "PDF HTTP response \(status)"])
             }
             pdfData = data
+            tag = SpecialScheduleCheck.strongETag(httpResponse.value(forHTTPHeaderField: "ETag"))
         } catch {
             if error is CancellationError { throw error }
             throw SpecialScheduleCheckFailure(check: .init(stage: "PDF download failed",
                 detail: error.localizedDescription, sourceURL: link.url))
         }
-        return try parseCheckedPDF(data: pdfData, link: link)
+        var result = try parseCheckedPDF(data: pdfData, link: link)
+        result.1.pdfETag = tag
+        return result
+    }
+
+    static func pdfFingerprint(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
     static func parseCheckedPDF(data: Data, link: SpecialScheduleLink) throws -> (PATCOSpecialSchedule, SpecialScheduleCheck) {
         var check = SpecialScheduleCheck(stage: "PDF parsing", detail: "",
-            sourceURL: link.url, fingerprint: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
+            sourceURL: link.url, fingerprint: pdfFingerprint(data))
         do {
             let schedule = try parseSpecialSchedulePDF(data: data, title: link.title,
                 serviceDate: link.date, sourceURL: link.url, onReader: { check.reader = $0 })
@@ -333,16 +341,17 @@ struct PATCOSpecialScheduleLoader {
         var directionRows: [Int: Int] = [:]
         for trip in trips {
             directionRows[trip.directionId, default: 0] += 1
-            let minutes = trip.stopTimes.filter { !$0.isEmpty }.compactMap { value -> Int? in
+            let seconds = trip.stopTimes.filter { !$0.isEmpty }.compactMap { value -> Int? in
                 let parts = value.split(separator: ":").compactMap { Int($0) }
-                guard parts.count == 3, (0...47).contains(parts[0]), (0...59).contains(parts[1]) else { return nil }
-                return parts[0] * 60 + parts[1]
+                guard parts.count == 3, (0...47).contains(parts[0]), (0...59).contains(parts[1]),
+                      (0...59).contains(parts[2]) else { return nil }
+                return parts[0] * 3600 + parts[1] * 60 + parts[2]
             }
-            guard trip.stopTimes.count == 14, minutes.count >= 2,
-                  minutes.count == trip.stopTimes.filter({ !$0.isEmpty }).count,
-                  zip(minutes, minutes.dropFirst()).allSatisfy({ $0 <= $1 }),
-                  let first = minutes.first, let last = minutes.last, last - first <= 120 else {
-                throw SchedulePDFError(reason: "Incomplete row, backward time, or journey longer than two hours",
+            guard trip.stopTimes.count == 14, seconds.count >= 2,
+                  seconds.count == trip.stopTimes.filter({ !$0.isEmpty }).count,
+                  zip(seconds, seconds.dropFirst()).allSatisfy({ $0 <= $1 }),
+                  let first = seconds.first, let last = seconds.last, last > first, last - first <= 120 * 60 else {
+                throw SchedulePDFError(reason: "Incomplete row, invalid or backward time, zero-duration journey, or journey longer than two hours",
                     direction: trip.directionId == 0 ? "Westbound" : "Eastbound", row: directionRows[trip.directionId],
                     text: String(trip.stopTimes.joined(separator: " ").prefix(500)))
             }
@@ -644,20 +653,28 @@ struct PATCOSpecialScheduleLoader {
     }
 }
 
-struct SpecialScheduleLink {
+struct SpecialScheduleLink: Codable, Sendable, Equatable {
     let title: String
     let date: Date
     let url: URL
 }
 
+typealias SpecialScheduleRefreshDeadline = RefreshDeadline<SharedSpecialScheduleCache.RefreshResult>
+
 @MainActor
-final class SpecialScheduleRefreshDeadline {
-    private var continuation: CheckedContinuation<SharedSpecialScheduleCache.RefreshResult?, Never>?
+final class RefreshDeadline<Value: Sendable> {
+    static func wait(until deadline: Date, operation: @escaping @Sendable () async -> Value) async -> Value? {
+        let remaining = deadline.timeIntervalSinceNow
+        guard remaining > 0 else { return nil }
+        return await wait(nanoseconds: UInt64(remaining * 1_000_000_000), operation: operation)
+    }
+
+    private var continuation: CheckedContinuation<Value?, Never>?
     private var timeoutTask: Task<Void, Never>?
 
     static func wait(nanoseconds: UInt64 = 4_000_000_000,
-                     operation: @escaping @Sendable () async -> SharedSpecialScheduleCache.RefreshResult) async -> SharedSpecialScheduleCache.RefreshResult? {
-        let waiter = SpecialScheduleRefreshDeadline()
+                     operation: @escaping @Sendable () async -> Value) async -> Value? {
+        let waiter = RefreshDeadline<Value>()
         return await withCheckedContinuation { continuation in
             waiter.continuation = continuation
             waiter.timeoutTask = Task {
@@ -670,7 +687,7 @@ final class SpecialScheduleRefreshDeadline {
         }
     }
 
-    private func finish(_ result: SharedSpecialScheduleCache.RefreshResult?) {
+    private func finish(_ result: Value?) {
         guard let continuation else { return }
         self.continuation = nil
         timeoutTask?.cancel()
@@ -693,6 +710,7 @@ actor SpecialScheduleRefreshCoordinator {
 }
 
 enum SharedSpecialScheduleCache {
+    @MainActor static var appScheduleReload: ((String) -> Void)?
     private static let coordinator = SpecialScheduleRefreshCoordinator()
 
     struct RefreshResult {
@@ -732,7 +750,14 @@ enum SharedSpecialScheduleCache {
                 try await PATCOSpecialScheduleLoader.refreshSchedules(for: dates, calendar: calendar)
             }, published: {
                 #if canImport(WidgetKit)
-                WidgetCenter.shared.reloadAllTimelines()
+                Task { @MainActor in
+                    let reason = "Schedule or verification status changed"
+                    if let appScheduleReload { appScheduleReload(reason) }
+                    else {
+                        WidgetRefreshHealth.recordReload(reason)
+                        InstalledWidgets.reload()
+                    }
+                }
                 #endif
             })
     }
@@ -753,12 +778,12 @@ enum SharedSpecialScheduleCache {
                     let check = (error as? SpecialScheduleCheckFailure)?.check ?? SpecialScheduleCheck(
                         stage: error is CancellationError ? "Check cancelled" : "Check failed", detail: error.localizedDescription)
                     let checks = Dictionary(uniqueKeysWithValues: request.dates.map { (SpecialScheduleSnapshot.key($0), check) })
-                    if try await store.completeAsync(request, batch: .init(failedDates: request.dates, checks: checks), now: now()) {
+                    if try await store.completeAsync(request, batch: .init(failedDates: request.dates, checks: checks), now: now(), changesOnly: true) {
                         published()
                     }
                     throw error
                 }
-                if try await store.completeAsync(request, batch: batch, now: now()) { published() }
+                if try await store.completeAsync(request, batch: batch, now: now(), changesOnly: true) { published() }
             }
             let snapshot = try store.read()
             let days = dates.map { snapshot.days[SpecialScheduleSnapshot.key($0)] }

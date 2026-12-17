@@ -21,6 +21,71 @@ enum SharedCacheValidation {
     }
 }
 
+// App and extension run in separate processes. Coordinate only the claim, never
+// hold a file lock while waiting on Core Location or Maps. No coordinates on disk.
+struct SharedRefreshClaim: Sendable {
+    enum Work: String, Sendable { case location, walking, driving }
+    private struct Owner: Codable {
+        let id: UUID
+        let revision: Int?
+        let started: Date
+    }
+    private let root: URL?
+    private let work: Work
+    private let id: UUID
+    private var file: URL? { root?.appendingPathComponent("refresh-\(work.rawValue).json") }
+
+    static func begin(_ work: Work, revision: Int? = nil, directory: URL? = nil,
+                      now: Date = Date()) -> Self? {
+        let directory = directory ?? FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: WidgetReachabilitySettings.suiteName)
+        let claim = Self(root: directory, work: work, id: UUID())
+        guard let directory, let file = claim.file else { return claim }
+        do {
+            return try SharedRoutePersistence.withCoordinatedAccess(root: directory, lockName: "refresh-claim.lock") {
+                if let owner = claim.owner, owner.revision == revision,
+                   (0..<8).contains(now.timeIntervalSince(owner.started)) { return nil }
+                let owner = Owner(id: claim.id, revision: revision, started: now)
+                try JSONEncoder().encode(owner).write(to: file, options: .atomic)
+                return claim
+            }
+        } catch {
+            // Losing coordination must not disable refreshes.
+            return Self(root: nil, work: work, id: claim.id)
+        }
+    }
+
+    private var owner: Owner? {
+        guard let file, let data = try? Data(contentsOf: file) else { return nil }
+        return try? JSONDecoder().decode(Owner.self, from: data)
+    }
+
+    func finish() {
+        guard let root, let file else { return }
+        try? SharedRoutePersistence.withCoordinatedAccess(root: root, lockName: "refresh-claim.lock") {
+            if owner?.id == id { try FileManager.default.removeItem(at: file) }
+        }
+    }
+
+    func release() {
+        SharedStorageExecutor.enqueue { self.finish() }
+    }
+
+    // Give a concurrent producer a bounded head start, then consume its cache.
+    static func acquire(_ work: Work, revision: Int? = nil, directory: URL? = nil) async -> Self? {
+        let claim = await SharedStorageExecutor.run { begin(work, revision: revision, directory: directory) }
+        guard claim == nil else { return claim }
+        for _ in 0..<10 {
+            do { try await Task.sleep(nanoseconds: 150_000_000) } catch { break }
+            let busy = await SharedStorageExecutor.run {
+                let root = directory ?? FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: WidgetReachabilitySettings.suiteName)
+                return Self(root: root, work: work, id: UUID()).owner != nil
+            }
+            if !busy { break }
+        }
+        return nil
+    }
+}
+
 enum SharedTravelTimeEstimateCache {
     enum Mode: String, Codable, Sendable {
         case walking
@@ -62,6 +127,13 @@ enum SharedTravelTimeEstimateCache {
             // but must never carry a displaced estimate for the stationary five-minute lifetime.
             let moving = mode == .driving && sourceLocation.distance(from: currentLocation) >= 100
             return fetchedAt.addingTimeInterval(moving ? 60 : 300)
+        }
+
+        func matchesRecentWidgetRequest(at now: Date, location: CLLocation) -> Bool {
+            (0..<60).contains(now.timeIntervalSince(fetchedAt))
+                && !(location.speed > 0.5 && location.timestamp > fetchedAt)
+                && (0...50).contains(location.horizontalAccuracy)
+                && sourceLocation.distance(from: location) < 25
         }
 
         func needsDrivingRefresh(currentLocation: CLLocation, now: Date) -> Bool {
@@ -116,11 +188,22 @@ enum SharedTravelTimeEstimateCache {
     }
 
     static func estimate(mode: Mode, origin: Station, currentLocation: CLLocation,
-                         now: Date = Date(), defaults suppliedDefaults: UserDefaults? = nil) -> Estimate? {
+                         now: Date = Date(), defaults suppliedDefaults: UserDefaults? = nil,
+                         onMiss: ((String) -> Void)? = nil) -> Estimate? {
         let defaults = suppliedDefaults ?? self.defaults
-        guard let data = defaults.data(forKey: key(for: mode)),
-              let estimate = try? JSONDecoder().decode(Estimate.self, from: data),
-              estimate.isValid(for: origin, currentLocation: currentLocation, mode: mode, now: now) else {
+        guard let data = defaults.data(forKey: key(for: mode)) else {
+            onMiss?("Missing")
+            return nil
+        }
+        guard let estimate = try? JSONDecoder().decode(Estimate.self, from: data) else {
+            onMiss?("Unreadable")
+            return nil
+        }
+        guard estimate.isValid(for: origin, currentLocation: currentLocation, mode: mode, now: now) else {
+            if !estimate.hasValidValues || now < estimate.fetchedAt { onMiss?("Invalid") }
+            else if estimate.originId != origin.id { onMiss?("Different station") }
+            else if now >= estimate.expirationDate(mode: mode, currentLocation: currentLocation) { onMiss?("Expired") }
+            else { onMiss?("Location changed") }
             return nil
         }
 
@@ -250,6 +333,10 @@ enum SharedReachabilityModeStore {
     enum Mode: String, Codable {
         case walking
         case driving
+
+        var stationTimeUnavailable: String {
+            self == .driving ? "Drive time to station unavailable" : "Walk time to station unavailable"
+        }
     }
 
     private struct Snapshot: Codable {
@@ -335,6 +422,11 @@ enum SharedReachabilityModeStore {
         SharedWidgetReachabilityState.reconcileMode(originId: originId, mode: mode)
     }
 
+    static func savedMode(originId: Station.ID, at date: Date, preferences: UserDefaults? = nil) -> Mode? {
+        guard let saved = snapshot(now: date, preferences: preferences), saved.originId == originId else { return nil }
+        return saved.mode
+    }
+
     static func isManual(originId: Station.ID) -> Bool {
         guard let snapshot = snapshot(now: Date()), snapshot.originId == originId else { return false }
         return snapshot.isManual == true
@@ -351,6 +443,13 @@ enum SharedReachabilityModeStore {
             || (snapshot(now: Date()).map { $0.originId == originId && $0.isManual == true && $0.mode == .walking } ?? false)
     }
 
+    static func needsWalkingProbe(origin: Station, location: CLLocation) -> Bool {
+        let distance = location.distance(from: origin.location)
+        guard distance > atStationMeters, distance <= farEnoughToDriveMeters else { return false }
+        guard let stored = snapshot(now: Date()), stored.originId == origin.id else { return true }
+        return stored.isManual != true && !(stored.usesWalkingRoute == true && stored.mode == .driving)
+    }
+
     @discardableResult
     static func clearOnArrival(originId: Station.ID) -> Bool {
         guard let snapshot = snapshot(now: Date()), snapshot.originId == originId else {
@@ -361,7 +460,8 @@ enum SharedReachabilityModeStore {
         return true
     }
 
-    private static func snapshot(now: Date) -> Snapshot? {
+    private static func snapshot(now: Date, preferences: UserDefaults? = nil) -> Snapshot? {
+        let defaults = preferences ?? Self.defaults
         guard let data = defaults.data(forKey: snapshotKey),
               let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data) else {
             defaults.removeObject(forKey: snapshotKey)
@@ -401,7 +501,7 @@ enum SharedReachabilityModeStore {
 }
 
 enum SharedCurrentLocationCache {
-    struct Snapshot: Codable {
+    struct Snapshot: Codable, Equatable {
         let latitude: Double
         let longitude: Double
         let horizontalAccuracy: Double
@@ -436,6 +536,8 @@ enum SharedCurrentLocationCache {
     }
 
     static func save(_ location: CLLocation) {
+        guard LocationGuidancePolicy.isUsable(location, maxAge: 180),
+              Self.location(maxAge: 180).map({ $0.timestamp <= location.timestamp }) ?? true else { return }
         let snapshot = Snapshot(
             latitude: location.coordinate.latitude,
             longitude: location.coordinate.longitude,
@@ -477,6 +579,12 @@ enum SharedCurrentLocationCache {
 
         return snapshot.location
     }
+
+    static func automaticFix(at now: Date) -> CLLocation? {
+        guard !freshLocationRequired, let fix = location(maxAge: 10),
+              WidgetTimelinePolicy.reusableAutomaticFix(fix, now: now) else { return nil }
+        return fix
+    }
 }
 
 struct TravelEstimateRequestGate {
@@ -506,27 +614,4 @@ enum EarlierDeparturesPolicy {
         !isViewingToday || departureDate >= earliestDeparture(at: now)
     }
 
-    static func collapsibleCount(unreachable: [Bool?], hasReliableEstimate: Bool) -> Int {
-        guard hasReliableEstimate else { return 0 }
-        // Unknown guidance breaks the group; never collapse the entire list.
-        let count = unreachable.prefix { $0 == true }.count
-        return count < unreachable.count ? count : 0
-    }
-
-    static func collapsibleCount(departureDates: [Date], unreachable: [Bool?],
-                                 isViewingToday: Bool, hasReliableEstimate: Bool, now: Date) -> Int {
-        guard isViewingToday, departureDates.count == unreachable.count else { return 0 }
-        // Scheduled times in the past need no location estimate. Keep them
-        // expandable when an upcoming train exists, including with GPS denied.
-        let pastCount = departureDates.prefix { $0 < now }.count
-        guard pastCount < departureDates.count else { return 0 }
-        guard hasReliableEstimate,
-              zip(departureDates, unreachable).contains(where: { $0 >= now && $1 == false }) else { return pastCount }
-        // Grace-period rows remain selectable, but must not block fresh catchability guidance.
-        // This groups scheduled times only; it does not assert that a train actually departed.
-        let candidates = zip(departureDates, unreachable).map { date, status -> Bool? in
-            date < now ? true : status
-        }
-        return collapsibleCount(unreachable: candidates, hasReliableEstimate: true)
-    }
 }

@@ -32,12 +32,68 @@ final class RiderPlanningTests: XCTestCase {
         XCTAssertNotEqual(NightServiceWindow(now: date(18, 4)).start, window.start)
     }
 
+    func testArriveByChoosesLatestEligibleDeparture() {
+        let early = departure(date(17, 8))
+        let latest = departure(date(17, 8, 30), arrivalMinutes: 30)
+        let late = departure(date(17, 8, 40), arrivalMinutes: 30)
+        let removed = departure(date(17, 8, 35), removed: true, arrivalMinutes: 20)
+        let result = ArriveByPlanning.matching([early, late, removed, latest], deadline: date(17, 9), now: date(17, 7))
+        XCTAssertEqual(result.map(\.id), [latest.id, early.id])
+        XCTAssertEqual(ArriveByPlanning.matching(result, deadline: date(17, 9), now: date(17, 8, 15)).map(\.id), [latest.id])
+        XCTAssertTrue(ArriveByPlanning.matching(result, deadline: date(17, 7), now: date(17, 6)).isEmpty)
+    }
+
+    func testArriveByIncludesPreviousDayDepartureAndRejectsInvalidJourney() {
+        let overnight = departure(date(17, 23, 50), arrivalMinutes: 25)
+        let invalid = departure(date(18, 0, 5), arrivalMinutes: -1)
+        let result = ArriveByPlanning.matching([invalid, overnight], deadline: date(18, 0, 15), now: date(17, 22))
+        XCTAssertEqual(result.map(\.id), [overnight.id])
+    }
+
+    func testRoundTripReturnMustReverseRouteAndLeaveAfterArrival() {
+        let outbound = departure(date(17, 23, 40))
+        func returning(at time: Date, removed: Bool = false) -> Departure {
+            let train = departure(time, removed: removed)
+            return Departure(trip: train.trip, origin: destination, destination: origin,
+                originTime: train.originTime, destinationTime: train.destinationTime, serviceDate: train.serviceDate,
+                departureDate: time, arrivalDate: train.arrivalDate, routeSequenceIndex: 0,
+                isSpecialSchedule: false, isRemovedBySpecialSchedule: removed, scheduleAdjustment: nil)
+        }
+        let first = returning(at: date(18, 0, 10))
+        let next = returning(at: date(18, 1, 10))
+        let candidates = [next, departure(date(18, 0, 8)), returning(at: outbound.arrivalDate),
+                          returning(at: date(18, 0, 6), removed: true), first, returning(at: date(19, 0))]
+        XCTAssertEqual(DepartureTimePlanning.options(candidates, after: date(18, 0), before: date(19, 0),
+                                                     returningFrom: outbound).map(\.id), [first.id, next.id])
+    }
+
+    func testDeparturesAfterTimeStayOnTheRequestedDay() {
+        let atTarget = departure(date(17, 21))
+        let beforeMidnight = departure(date(17, 23, 50))
+        let input = [departure(date(18, 0)), beforeMidnight, departure(date(17, 21, 15), removed: true),
+                     atTarget, departure(date(17, 20, 59))]
+        XCTAssertEqual(DepartureTimePlanning.options(input, after: date(17, 21), before: date(18, 0)).map(\.id),
+                       [atTarget.id, beforeMidnight.id])
+    }
+
     func testContinuousOvernightServiceDoesNotInventLastTrain() {
         let dates = (18...23).map { date(17, $0) } + (0...8).map { date(18, $0) }
         let plan = NightServicePlan(departures: dates.map { departure($0) }, window: NightServiceWindow(now: date(17, 20)))
         XCTAssertNil(plan.lastBeforeBreak)
         XCTAssertNil(plan.resumesAt)
         XCTAssertEqual(plan.departures.count, 10)
+        let late = plan.upcomingOvernightDepartures(at: date(17, 4, 19)).map(\.departureDate)
+        XCTAssertEqual(late, Array(dates.dropFirst(4).prefix(8)))
+        XCTAssertEqual(plan.upcomingOvernightDepartures(at: date(18, 2, 10)).map(\.departureDate),
+                       [date(18, 3), date(18, 4), date(18, 5)])
+    }
+
+    func testOvernightListFallsBackToUpcomingEveningTrains() {
+        let evening = date(17, 20)
+        let plan = NightServicePlan(departures: [departure(evening), departure(date(17, 22), removed: true)],
+                                    window: NightServiceWindow(now: date(17, 4, 19)))
+        XCTAssertEqual(plan.upcomingOvernightDepartures(at: date(17, 4, 19)).map(\.departureDate), [evening])
+        XCTAssertTrue(plan.upcomingOvernightDepartures(at: date(17, 21)).isEmpty)
     }
 
     func testTruncationDuplicatesAndRemovedDepartures() {

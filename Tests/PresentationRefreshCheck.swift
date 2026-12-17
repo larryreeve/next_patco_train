@@ -42,8 +42,8 @@ struct PresentationRefreshCheck {
         let store = PATCOScheduleStore(feed: try JSONDecoder().decode(PATCOFeed.self, from: data))
         let origin = store.stations.first { $0.name == "Ashland" }!
         let destination = store.stations.first { $0.name == "15/16th and Locust" }!
-        let start = PATCOClock.calendar.date(from: DateComponents(year: 2026, month: 11, day: 25))!
-        let departure = store.departures(from: origin, to: destination, after: start, limit: 1).first!
+        let start = try XCTUnwrap(PATCOClock.calendar.date(byAdding: .day, value: -7, to: XCTUnwrap(store.feed?.serviceEndDate)))
+        let departure = try XCTUnwrap(store.departures(from: origin, to: destination, after: start, limit: 1).first)
         let now = departure.departureDate.addingTimeInterval(-10 * 60)
         let snapshot = SharedTripState.Snapshot(
             schema: 1, routeRevision: 1, origin: origin, destination: destination,
@@ -98,20 +98,28 @@ struct PresentationRefreshCheck {
 
         // UI and intent code cannot run in this command-line harness; guard their wiring too.
         let main = try SourceInspection.home()
-        XCTAssertTrue(main.contains("Driving estimate unavailable") && main.contains("Calculating driving time"))
-        XCTAssertTrue(main.components(separatedBy: "ScrollView {").count == 2,
+        XCTAssertTrue(main.contains("Time to station unavailable") && main.contains("Updating drive time"))
+        let home = main.components(separatedBy: "struct HomeScreenContent: View")[1]
+            .components(separatedBy: "struct PATCOHomeBackground: View")[0]
+        XCTAssertTrue(home.components(separatedBy: "ScrollView {").count == 2,
                      "Main screen must use one vertical scroll area instead of clipping departures in a nested panel")
         XCTAssertTrue(main.contains(".padding(.bottom, 16)"))
         let row = try String(contentsOfFile: "NextPATCOTrain/DepartureListView.swift", encoding: .utf8)
-        XCTAssertTrue(row.contains("Recommended") && !row.contains("Next likely train"))
+        XCTAssertTrue(row.contains("guard isPrimaryLikelyDeparture, let deadline = catchStatus?.leaveByDate") && !row.contains("Next likely train"))
         XCTAssertTrue(row.contains("isPrimaryLikelyDeparture ? .caption.weight(.bold)"))
-        XCTAssertTrue(row.contains("isPrimaryLikelyDeparture ? status.leaveCountdownText() : status.primaryGuidanceText"))
-        XCTAssertTrue(row.contains("else if isPrimaryLikelyDeparture {"))
-        XCTAssertTrue(main.contains("Arrive at \\(compactOriginName)"))
+        XCTAssertTrue(row.contains("catchStatus.isLikelyToCatch && !isPrimaryLikelyDeparture"))
+        XCTAssertEqual(row.components(separatedBy: "showsUrgentLeaveCountdown").count - 1, 2,
+                       "Only the wording should depend on the 15-minute threshold")
+        XCTAssertTrue(row.contains("showsUrgentLeaveCountdown ? status.leaveCountdownText(at: now) : status.primaryGuidanceText"))
+        XCTAssertTrue(row.contains("if isPrimaryLikelyDeparture && !departure.isRemovedBySpecialSchedule {"))
+        XCTAssertTrue(row.contains(".fill(Color.patcoSuccess.opacity(0.65))"))
+        XCTAssertTrue(main.contains("At \\(compactOriginName) at"))
+        XCTAssertTrue(main.contains("\\(arrivalSummary.arrivalTime) if you leave now"))
+        XCTAssertFalse(main.contains("around \\(arrivalSummary.arrivalTime)"))
         let toolbar = try String(contentsOfFile: "NextPATCOTrain/HomeDeparturesHeader.swift", encoding: .utf8)
         XCTAssertTrue(!toolbar.contains("Auto-selected"))
         XCTAssertTrue(toolbar.contains("Automatically selected"))
-        XCTAssertTrue(main.contains("earlier departures"))
+        XCTAssertFalse(main.contains("earlier departures"), "Earlier trains should remain visible without a disclosure")
         let reachability = try String(contentsOfFile: "NextPATCOTrain/Reachability.swift", encoding: .utf8)
         XCTAssertTrue(reachability.contains("At \\(stationName) by \\(arrivalTime) if you leave now"))
         let estimates = try String(contentsOfFile: "NextPATCOTrain/TravelEstimateController.swift", encoding: .utf8)
@@ -135,7 +143,7 @@ struct PresentationRefreshCheck {
         let normalizedToolbar = toolbar.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         XCTAssertTrue(normalizedMain.contains("if let reachabilityGuidance { if model.route.isUsingTemporaryStationRoute {"),
             "Green banner must follow the displayed temporary route, not a new location fix")
-        XCTAssertTrue(normalizedToolbar.contains("let reachabilityGuidance, !isUsingTemporaryStationRoute,"),
+        XCTAssertTrue(normalizedToolbar.contains("&& !isUsingTemporaryStationRoute && !isAtDepartureStation"),
             "Temporary-route explanation must not also appear in the Walk/Car header")
         let publishing = main.components(separatedBy: "func publishAppRouteNow()")[1]
             .components(separatedBy: "func selectRouteNow(")[0]
@@ -147,7 +155,7 @@ struct PresentationRefreshCheck {
         let summary = try String(contentsOfFile: "NextPATCOTrain/TripJourneySummary.swift", encoding: .utf8)
         XCTAssertFalse(summary.contains("timeline.date"), "Do not validate fresh data against a previous display tick")
         XCTAssertTrue(summary.contains("content(now())"))
-        XCTAssertTrue(summary.contains("detailDepartureStatus(at: now)"))
+        XCTAssertTrue(summary.contains("upcoming ? catchStatusAt(now) : nil"))
         let widget = try SourceInspection.widget()
         let intent = widget.components(separatedBy: "struct RefreshPATCOWidgetIntent")[1]
             .components(separatedBy: "struct ReversePATCOWidgetRouteIntent")[0]
@@ -160,10 +168,20 @@ struct PresentationRefreshCheck {
         let refresh = widget.components(separatedBy: "private enum WidgetInteractiveRefresh")[1]
             .components(separatedBy: "struct RefreshPATCOWidgetIntent")[0]
         XCTAssertFalse(refresh.contains("await NextPATCOTrainWidgetProvider().specialSchedulesForDepartureWindow"))
-        XCTAssertTrue(refresh.contains("Widget schedule check deferred"))
+        let transfers = try String(contentsOfFile: "NextPATCOTrainWidget/WidgetScheduleTransfers.swift", encoding: .utf8)
+        XCTAssertTrue(intent.contains("queueScheduleCheck(progress.id)") &&
+                      widget.contains("WidgetScheduleTransfers.shared.submit(manual: manualCheck)") &&
+                      transfers.contains("let forced = force || manual != nil") && transfers.contains("force: forced"))
         XCTAssertTrue(refresh.contains("specialSchedules: schedules, reloadWidgets: false)"))
-        XCTAssertTrue(refresh.contains("allowsCachedFallback: false"))
-        XCTAssertTrue(refresh.contains("currentLocation: location, force: true"),
+        XCTAssertTrue(refresh.contains("manual: true") &&
+                      widget.contains("requestSharedLocation(allowsCachedFallback: false, manual: true"))
+        XCTAssertTrue(refresh.contains("WidgetActionProgress.requestTravelRefresh") &&
+                      widget.contains("WidgetActionProgress.pendingTravelRefresh") &&
+                      widget.contains("WidgetActionProgress.completeTravelRefresh(request)") &&
+                      widget.contains("request.matches(revision: entry.routeRevision, locationTimestamp: entry.locationTimestamp)") &&
+                      refresh.contains("currentLocation: location, force: true, reloadWidgets: false") &&
+                      widget.contains("force: renew || pendingRefresh != nil || travelRequest != nil") &&
+                      widget.contains("automatic: pendingRefresh == nil && travelRequest == nil"),
                      "Interactive refreshes must bypass Maps cache reuse")
         XCTAssertTrue(!refresh.contains("SharedWidgetReachabilityState.needsFollowUpRefresh(after: pendingRefresh)"),
                      "Interactive work must not retry beyond its action budget")
@@ -177,8 +195,9 @@ struct PresentationRefreshCheck {
                      "Manually selected walking must request Maps estimates beyond the automatic mode cutoff")
         XCTAssertTrue(estimator.contains("if !force, let estimate = SharedTravelTimeEstimateCache.estimate("))
         XCTAssertTrue(estimator.range(of: "if !force")!.lowerBound < estimator.range(of: "let request = MKDirections.Request()")!.lowerBound)
-        XCTAssertTrue(widget.contains("guidanceExpiration: guidanceExpiration"))
-        XCTAssertTrue(widget.contains("&& estimateIsFresh"))
+        XCTAssertTrue(widget.contains("let guidanceExpiration = shared?.guidance?.homeWidgetExpiry"))
+        XCTAssertTrue(widget.contains("[progress?.expiresAt, guidanceExpiration, feedback?.expiresAt]"))
+        XCTAssertTrue(widget.contains("decision.catchResult(for: departure, at: date)"))
         print("Presentation refresh checks passed: Eastern time/DST, live catchability, freshness, detail and refresh wiring")
     }
 }

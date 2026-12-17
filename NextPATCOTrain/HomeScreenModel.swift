@@ -48,14 +48,15 @@ extension HomeScreenModel {
         provider.receivedLocations([source])
         let model = HomeScreenModel(defaults: defaults, savedRouteStore: saved, locationProvider: provider)
         model.reachabilityLocation = source
+        let driveMinutes = ProcessInfo.processInfo.arguments.contains("-previewUnlikelyDeparture") ? 18 : 8
         model.travelEstimates.driveTimeEstimate = TravelTimeEstimate(originId: "2", sourceLocation: source,
-            minutes: 8, fetchedAt: Date(), routeDistanceMeters: 4200)
+            minutes: driveMinutes, fetchedAt: Date(), routeDistanceMeters: 4200)
         model.travelEstimates.walkingTimeEstimate = TravelTimeEstimate(originId: "2", sourceLocation: source,
             minutes: 42, fetchedAt: Date(), routeDistanceMeters: 3200)
         if let origin = model.schedule.store.station(for: "2") {
             let cacheDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("store-screenshot-travel")
             SharedTravelTimeEstimateCache.save(mode: .driving, origin: origin, currentLocation: source,
-                minutes: 8, routeDistanceMeters: 4200, directory: cacheDirectory)
+                minutes: driveMinutes, routeDistanceMeters: 4200, directory: cacheDirectory)
             SharedTravelTimeEstimateCache.save(mode: .walking, origin: origin, currentLocation: source,
                 minutes: 42, routeDistanceMeters: 3200, directory: cacheDirectory)
         }
@@ -83,32 +84,37 @@ final class HomeScreenModel {
     let alertProvider: PATCOAlertProvider
 
     var isShowingScheduleDatePicker = false
+    private(set) var widgetOpenCount = 0
     var departures: [Departure] = []
     var sharedTrip: SharedTripState.Snapshot?
     @ObservationIgnored private var sharedTripRequest = UUID()
     var isFindingNearestStation = false
     let routePreferences: RoutePreferences
-    var selectedDeparture: Departure?
+    // Selection belongs to the open sheet; reminders and tracking own their train data.
+    var selectedDeparture: Departure? {
+        didSet {
+            if let selectedDeparture {
+                DepartureReminders.shared.select(selectedDeparture)
+            }
+        }
+    }
     var inAppBrowserURL: BrowserURL?
-    var showsEarlierDepartures = false
     let refreshCoordinator: AppRefreshCoordinator
     var isRefreshing: Bool { refreshCoordinator.isRefreshing }
-    #if DEBUG
-    var isShowingAbout = ProcessInfo.processInfo.arguments.contains("-showInformation")
-    #else
-    var isShowingAbout = false
-    #endif
     var isShowingLocationPermissionExplanation = false
     let travelEstimates: TravelEstimateController
     var reachabilityLocation: CLLocation?
     var lastReachabilityLocationUpdate: Date?
     var lastWidgetReachabilityReloadAt: Date?
     let widgetReloads: WidgetReloadCoordinator
+    @ObservationIgnored private var lastForegroundReload: (revision: Int, date: Date)?
     var pendingDepartureDeepLink: DepartureDeepLink?
 
     let reachabilityLocationMinInterval: TimeInterval = 30
     let reachabilityLocationMinDistance: CLLocationDistance = 250
     let widgetReachabilityReloadInterval: TimeInterval = 2 * 60
+    private var lastWidgetReloadLocation: CLLocation?
+    private var approach = WidgetApproachMonitor()
     let hidesPromotionalDates = ProcessInfo.processInfo.arguments.contains("-promotionalScreenshots")
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -126,7 +132,7 @@ final class HomeScreenModel {
          alertProvider: PATCOAlertProvider = PATCOAlertProvider(),
          refreshCoordinator: AppRefreshCoordinator = AppRefreshCoordinator(),
          travelEstimates: TravelEstimateController = TravelEstimateController(),
-         widgetReloads: WidgetReloadCoordinator = WidgetReloadCoordinator()) {
+         widgetReloads: WidgetReloadCoordinator = .shared) {
         self.tripProgress = tripProgress
         self.savedRouteStore = savedRouteStore
         self.locationProvider = locationProvider
@@ -137,6 +143,7 @@ final class HomeScreenModel {
         self.schedule = schedule
         self.routePreferences = routePreferences
         self.defaults = defaults
+        RetiredDepartureSelection.clear(defaults: defaults)
 
     }
 
@@ -216,9 +223,12 @@ final class HomeScreenModel {
             startLocationUpdatesIfAuthorized()
             refreshForForeground()
             route.publishAppRoute()
-            requestWidgetReload(reason: "App route takes priority", force: true)
+            requestForegroundReload(reason: "App route takes priority")
         } else {
-            if phase == .background { refreshCoordinator.enteredBackground() }
+            if phase == .background {
+                widgetReloads.flushReload()
+                refreshCoordinator.enteredBackground()
+            }
             locationProvider.stopUpdatingLocation()
             route.publishAppRoute()
         }
@@ -228,14 +238,25 @@ final class HomeScreenModel {
         locationProvider.startUpdatingLocation()
     }
 
+    func requestForegroundReload(reason: String) {
+        // Main view appearance and scene activation often publish the same route.
+        if let revision = route.sharedRouteRevision {
+            let now = Date()
+            if let lastForegroundReload, lastForegroundReload.revision == revision,
+               (0..<15).contains(now.timeIntervalSince(lastForegroundReload.date)) { return }
+            lastForegroundReload = (revision, now)
+        }
+        requestWidgetReload(reason: reason, force: true)
+    }
+
     func requestWidgetReload(reason: String, force: Bool = false) {
-        guard scenePhase == .active || force else { return }
+        guard !InstalledWidgets.current.isEmpty, scenePhase == .active || force else { return }
         widgetReloads.requestAsync(reason: reason, force: force, isActive: { [weak self] in self?.scenePhase == .active }) { [weak self] now in
-            guard let self else { return }
+            guard let self, !InstalledWidgets.current.isEmpty else { return }
             // Publish a matching snapshot before asking another process to render this revision.
             if let revision = route.sharedRouteRevision {
                 _ = await SharedTripState.prepare(routeRevision: revision,
-                    location: locationProvider.currentLocation,
+                    location: locationProvider.guidanceLocation,
                     locationAllowed: LocationInteractionPolicy.isAuthorized(locationProvider.authorizationStatus),
                     now: now)
             }
@@ -349,6 +370,7 @@ final class HomeScreenModel {
                 return
             }
             reachabilityLocation = nil
+            lastWidgetReloadLocation = nil
             lastReachabilityLocationUpdate = nil
             travelEstimates.driveTimeEstimate = nil
             travelEstimates.walkingTimeEstimate = nil
@@ -357,8 +379,14 @@ final class HomeScreenModel {
         }
 
         let now = Date()
+        let moving = route.selectedStation(route.originId).map {
+            WidgetTimelinePolicy.isApproaching(location, since: lastWidgetReloadLocation, origin: $0.location,
+                                              driving: reachability.currentReachabilityMode == .driving, now: now)
+        } ?? false
+        let reloadInterval = moving ? WidgetTimelinePolicy.movingRefreshInterval : widgetReachabilityReloadInterval
+        let reloadDue = lastWidgetReachabilityReloadAt.map { now.timeIntervalSince($0) >= reloadInterval } ?? true
         let shouldUpdate: Bool
-        if force || reachabilityLocation == nil || lastReachabilityLocationUpdate == nil {
+        if force || reachabilityLocation == nil || lastReachabilityLocationUpdate == nil || (moving && reloadDue) {
             shouldUpdate = true
         } else if let reachabilityLocation,
                   location.distance(from: reachabilityLocation) >= reachabilityLocationMinDistance {
@@ -386,11 +414,11 @@ final class HomeScreenModel {
            SharedReachabilityModeStore.clearOnArrival(originId: origin.id) {
             requestWidgetReload(reason: "Arrived at station", force: true)
             lastWidgetReachabilityReloadAt = now
-        } else if lastWidgetReachabilityReloadAt.map({
-            now.timeIntervalSince($0) >= widgetReachabilityReloadInterval
-        }) ?? true {
-            requestWidgetReload(reason: "Location changed")
+            lastWidgetReloadLocation = location
+        } else if reloadDue {
+            requestWidgetReload(reason: moving ? "Movement detected" : "Location changed")
             lastWidgetReachabilityReloadAt = now
+            lastWidgetReloadLocation = location
         }
         refreshDepartures()
     }
@@ -405,10 +433,10 @@ final class HomeScreenModel {
     private func handleLocationUpdateNow(_ location: CLLocation?, expectedRevision: Int?) async {
         guard await journeyLocations.receive(location, isViewingToday: schedule.isViewingToday,
                                        displayedRevision: route.sharedRouteRevision) else { return }
-        if let location {
+        let detectedStation = location.flatMap { route.stationAtCurrentLocation($0) }
+        if DiagnosticCollection.arrivals.enabled, let location {
             let destination = route.selectedStation(route.destinationId)
             let nearestStation = schedule.store.nearestStation(to: location)
-            let detectedStation = route.stationAtCurrentLocation(location)
             let speed = location.speed.isFinite && location.speed >= 0
                 ? "\(LocationDiagnosticFormatting.speedInMPH(location.speed)) (\(location.speed.formatted(.number.precision(.fractionLength(1)))) m/sec)" : "unavailable"
             let nearestDistance = nearestStation.map { "\(Int(location.distance(from: $0.location).rounded())) m" } ?? "unknown"
@@ -420,9 +448,18 @@ final class HomeScreenModel {
         }
         if let location, LocationGuidancePolicy.isUsable(location) {
             SharedCurrentLocationCache.save(location)
+            if InstalledWidgets.current.contains(.home), let revision = route.sharedRouteRevision, revision == expectedRevision,
+               let origin = route.selectedStation(route.originId),
+               LocationInteractionPolicy.isAuthorized(locationProvider.authorizationStatus),
+               let change = approach.observe(location, origin: origin.location, revision: revision,
+                   driving: reachability.currentReachabilityMode == .driving, now: Date()) {
+                lastWidgetReloadLocation = location
+                lastWidgetReachabilityReloadAt = Date()
+                await WidgetProximityPublisher.publish(change, revision: revision, fix: location, observed: location.timestamp)
+            }
         }
 
-        let detectedStationId = location.flatMap { route.stationAtCurrentLocation($0)?.id }
+        let detectedStationId = detectedStation?.id
         let crossedStationBoundary = detectedStationId != route.currentStationId
 
         var transaction = Transaction()
@@ -446,13 +483,11 @@ final class HomeScreenModel {
     func setReachabilityMode(_ mode: StationTravelMode) {
         guard let origin = route.selectedStation(route.originId) else { return }
 
-        showsEarlierDepartures = false
         SharedReachabilityModeStore.save(mode: mode.sharedMode, originId: origin.id)
         refreshReachabilityModeSelection()
     }
 
     func refreshReachabilityModeSelection() {
-        showsEarlierDepartures = false
         refreshDepartures()
         requestWidgetReload(reason: "Reachability mode changed", force: true)
         if let origin = route.selectedStation(route.originId) {
@@ -471,10 +506,16 @@ final class HomeScreenModel {
             }
     }
 
+    private func displayDepartures(_ rows: [Departure]) {
+        if departures != rows { departures = rows }
+    }
+
     func refreshDepartures() {
+        let request = UUID()
+        sharedTripRequest = request
         route.publishAppRoute()
         guard let origin = route.selectedStation(route.originId), let destination = route.selectedStation(route.destinationId), origin != destination else {
-            departures = []
+            displayDepartures([])
             return
         }
 
@@ -482,24 +523,23 @@ final class HomeScreenModel {
         if !schedule.isViewingToday {
             sharedTrip = nil
             let selectedDay = schedule.patcoCalendar.startOfDay(for: schedule.selectedScheduleDate)
-            departures = schedule.store.departures(
+            let planned = schedule.store.departures(
                 from: origin,
                 to: destination,
                 after: selectedDay,
                 limit: nil
             )
                 .filter { schedule.patcoCalendar.isDate($0.departureDate, inSameDayAs: selectedDay) }
+            displayDepartures(planned)
             resolvePendingDepartureDeepLink()
             return
         }
 
         let permission = locationProvider.authorizationStatus
-        let request = UUID()
-        sharedTripRequest = request
         let revision = route.sharedRouteRevision
         let location = reachabilityLocation ?? locationProvider.currentLocation ?? SharedCurrentLocationCache.location()
         Task { [weak self] in
-            guard let revision else { return }
+            guard let revision, self?.sharedTripRequest == request else { return }
             let update = await SharedTripState.prepare(routeRevision: revision, location: location,
                 locationAllowed: LocationInteractionPolicy.isAuthorized(permission), now: now)
             let snapshot: SharedTripState.Snapshot?
@@ -509,6 +549,12 @@ final class HomeScreenModel {
                   route.sharedRouteRevision == revision, snapshot?.routeRevision == revision else { return }
             if let snapshot { adoptSharedTrip(snapshot) }
             if update?.shouldReloadWidgets == true { requestWidgetReload(reason: "Shared trip state updated") }
+            // Only the newest departure refresh should enqueue automatic Maps work.
+            await travelEstimateActions.run {
+                guard self.sharedTripRequest == request else { return }
+                let initial = self.locationProvider.authorizationStatus == permission ? update : nil
+                await self.refreshTravelTimeEstimatesNow(origin: origin, initial: initial)
+            }
         }
         // Widget snapshots exclude past trains; query the app's grace window
         // directly so recently departed trains also survive refreshes.
@@ -523,23 +569,24 @@ final class HomeScreenModel {
         }
 
         if todayDepartures.count >= 3 {
-            departures = todayDepartures
+            displayDepartures(todayDepartures)
         } else {
-            let nextDayDepartures = upcomingDepartures
-                .filter { $0.departureDate >= now && !schedule.patcoCalendar.isDate($0.departureDate, inSameDayAs: now) }
+            let nextDayDepartures = upcomingDepartures.lazy
+                .filter { $0.departureDate >= now && !self.schedule.patcoCalendar.isDate($0.departureDate, inSameDayAs: now) }
                 .prefix(3 - todayDepartures.count)
-            departures = todayDepartures + nextDayDepartures
-        }
-
-        Task {
-            await refreshTravelTimeEstimatesIfNeeded(origin: origin)
+            displayDepartures(todayDepartures + nextDayDepartures)
         }
 
         resolvePendingDepartureDeepLink()
     }
 
     func handleDeepLink(_ url: URL) {
-        if url.host == "widget" {
+        if url.scheme == "patconext", url.host == "widget" {
+            widgetOpenCount += 1
+            selectedDeparture = nil
+            if !schedule.isViewingToday {
+                schedule.selectedScheduleDate = schedule.patcoCalendar.startOfDay(for: Date())
+            }
             refreshForForeground(force: true)
             return
         }
@@ -550,6 +597,22 @@ final class HomeScreenModel {
 
         pendingDepartureDeepLink = deepLink
         resolvePendingDepartureDeepLink()
+    }
+
+    func completeBluetoothDestinationIfNeeded(_ marks: BluetoothStationMarks?) async {
+        let now = Date()
+        guard BluetoothReleaseAvailability.isEnabled,
+              let session = tripProgress.session,
+              marks?.sessionKey == session.key,
+              session.isActive(at: now),
+              let detectedAt = marks?.stations[session.destinationName],
+              detectedAt >= session.departure,
+              (0...30).contains(now.timeIntervalSince(detectedAt)),
+              let url = URL(string: session.deepLink),
+              let link = DepartureDeepLink(url: url),
+              let departure = schedule.store.departure(matching: link),
+              !departure.isRemovedBySpecialSchedule else { return }
+        await route.confirmTripArrival(departure, bluetoothJourneyKey: session.key)
     }
 
     func resolvePendingDepartureDeepLink() {
@@ -575,37 +638,77 @@ final class HomeScreenModel {
     private let travelEstimateActions = MainActorSerialActions()
 
     @MainActor
-    private func refreshTravelTimeEstimatesNow(origin: Station) async {
+    private func refreshTravelTimeEstimatesNow(origin: Station, force: Bool = false, initial: SharedTripState.Update? = nil) async {
         guard scenePhase == .active, schedule.isViewingToday, route.originId == origin.id,
               let startingRevision = route.sharedRouteRevision else { return }
         // Resolve station exit and the restored route before choosing which Maps
         // request to make. The previous snapshot may still say "At station".
         let context = travelEstimateContext
-        guard let prepared = await SharedTripState.prepare(routeRevision: startingRevision,
-            location: context.location, locationAllowed: LocationInteractionPolicy.isAuthorized(context.authorization)),
-            scenePhase == .active, schedule.isViewingToday, route.originId == origin.id,
-            route.sharedRouteRevision == startingRevision else { return }
-        adoptSharedTrip(prepared.snapshot)
-        if reachability.isAtDepartureStation || reachability.currentReachabilityMode == .driving {
-            await refreshDriveTimeEstimate(origin: origin, force: false)
+        let prepared: SharedTripState.Update
+        if let initial, initial.snapshot.routeRevision == startingRevision,
+           (0..<2).contains(Date().timeIntervalSince(initial.snapshot.preparedAt)),
+           let fix = context.location, let observed = initial.snapshot.guidance?.location,
+           observed.timestamp == fix.timestamp, observed.latitude == fix.coordinate.latitude,
+           observed.longitude == fix.coordinate.longitude, observed.horizontalAccuracy == fix.horizontalAccuracy,
+           observed.location.speed == fix.speed, LocationInteractionPolicy.isAuthorized(context.authorization),
+           initial.snapshot.specialScheduleRevision == SharedSpecialScheduleCache.snapshot().revision {
+            prepared = initial
         } else {
-            await refreshWalkingTimeEstimate(origin: origin, force: false)
+            guard let fresh = await SharedTripState.prepare(routeRevision: startingRevision,
+                location: context.location, locationAllowed: LocationInteractionPolicy.isAuthorized(context.authorization)),
+                scenePhase == .active, schedule.isViewingToday, route.originId == origin.id,
+                route.sharedRouteRevision == startingRevision else { return }
+            prepared = fresh
+        }
+        adoptSharedTrip(prepared.snapshot)
+        if reachability.isAtDepartureStation {
+            // Reset the drive retry gate so station exit can immediately request a new ETA.
+            await refreshDriveTimeEstimate(origin: origin, force: force)
+        } else if let fix = context.location, let mode = prepared.snapshot.guidance?.mode {
+            let probe = SharedReachabilityModeStore.needsWalkingProbe(origin: origin, location: fix)
+            if mode == .walking || probe {
+                await refreshWalkingTimeEstimate(origin: origin, force: force)
+            }
+            guard route.sharedRouteRevision == startingRevision, !Task.isCancelled else { return }
+            let resolved = probe ? SharedTripState.Guidance.resolve(origin: origin,
+                departureDate: prepared.snapshot.departures.first?.departureDate ?? Date(),
+                location: fix, now: Date(), walking: travelEstimates.walkingTimeEstimate?.sharedEstimate)?.mode : mode
+            if resolved == .driving {
+                await refreshDriveTimeEstimate(origin: origin, force: force)
+            }
         }
         guard scenePhase == .active, schedule.isViewingToday, route.originId == origin.id, let revision = route.sharedRouteRevision else { return }
         let permission = locationProvider.authorizationStatus
         if let update = await SharedTripState.prepare(routeRevision: revision,
-                                  location: reachabilityLocation ?? locationProvider.currentLocation,
+                                  location: travelEstimateContext.location,
                                   locationAllowed: permission == .authorizedAlways || permission == .authorizedWhenInUse),
            route.sharedRouteRevision == revision, schedule.isViewingToday {
             adoptSharedTrip(update.snapshot)
-            if update.shouldReloadWidgets { requestWidgetReload(reason: "Shared travel guidance updated") }
+            guard !InstalledWidgets.current.isEmpty else { return }
+            let now = Date()
+            let schedules = SharedSpecialScheduleCache.snapshot()
+            func recommended(_ trip: SharedTripState.Snapshot) -> Date? {
+                let decision = trip.decision(schedule: schedules)
+                return SharedTripState.firstRecommended(in: trip.upcoming(at: now), at: now,
+                    expiry: trip.guidance?.recommendationExpiry) {
+                    decision.catchResult(for: $0, at: now)?.status == .comfortable
+                }?.departureDate
+            }
+            if InstalledWidgets.current.contains(.home), revision == startingRevision, let guidance = update.snapshot.guidance,
+               guidance.hasFreshMapsEstimate(at: now),
+               WidgetTimelinePolicy.withinStationApproach(guidance.location.location, origin: origin.location,
+                   driving: guidance.mode == .driving),
+               recommended(prepared.snapshot) != recommended(update.snapshot) {
+                await WidgetProximityPublisher.publish(.recommendation, revision: revision, fix: guidance.location.location,
+                                                       observed: now, prepared: update.snapshot)
+            } else if update.shouldReloadWidgets { requestWidgetReload(reason: "Shared travel guidance updated") }
         }
     }
 
     @MainActor
     var travelEstimateContext: TravelEstimateController.Context {
-        let latestLocation = [locationProvider.currentLocation, reachabilityLocation, reachability.usableReachabilityLocation]
-            .compactMap { $0 }.filter { LocationGuidancePolicy.isUsable($0, maxAge: 180) }
+        let latestLocation = [locationProvider.guidanceLocation, reachabilityLocation, reachability.usableReachabilityLocation]
+            .lazy.compactMap { $0 }.filter { LocationGuidancePolicy.isUsable($0, maxAge: 180) }
             .max { $0.timestamp < $1.timestamp }
         return .init(isActive: scenePhase == .active, isViewingToday: schedule.isViewingToday, originId: route.originId,
               routeRevision: route.sharedRouteRevision, location: latestLocation,
@@ -616,7 +719,7 @@ final class HomeScreenModel {
         guard snapshot.routeRevision == route.sharedRouteRevision else { return }
         if let current = sharedTrip, current.routeRevision == snapshot.routeRevision,
            current.preparedAt > snapshot.preparedAt { return }
-        sharedTrip = snapshot
+        if sharedTrip != snapshot { sharedTrip = snapshot }
     }
 
     @MainActor
@@ -637,7 +740,7 @@ final class HomeScreenModel {
             if LocationInteractionPolicy.isAuthorized(locationProvider.authorizationStatus) {
                 locationProvider.requestLocation(force: forceLocationRefresh)
             }
-            updateReachabilityLocationIfNeeded(locationProvider.currentLocation, force: true)
+            updateReachabilityLocationIfNeeded(forceLocationRefresh ? locationProvider.currentLocation : locationProvider.guidanceLocation, force: true)
         }, specialSchedules: {
             await schedule.specialSchedules.refreshNow(for: schedule.selectedScheduleDate, force: forceSpecialScheduleRefresh)
             guard !Task.isCancelled else { return }
@@ -649,15 +752,11 @@ final class HomeScreenModel {
         }, alerts: {
             await alertProvider.refreshNow()
         }, travelEstimates: {
-            guard let origin = route.selectedStation(route.originId) else { return }
-            // Launch and foreground callbacks may follow an already completed location refresh.
-            // Only explicit user refreshes should bypass fresh estimates and retry limits.
-            async let walking: Void = refreshWalkingTimeEstimate(origin: origin, force: forceLocationRefresh)
-            async let driving: Void = refreshDriveTimeEstimate(origin: origin, force: forceLocationRefresh)
-            _ = await (walking, driving)
-            guard !Task.isCancelled else { return }
-            refreshDepartures()
-            requestWidgetReload(reason: "Travel estimates refreshed")
+            // Automatic estimates are scheduled by refreshDepartures above.
+            guard forceLocationRefresh, let origin = route.selectedStation(route.originId) else { return }
+            await travelEstimateActions.run {
+                await self.refreshTravelTimeEstimatesNow(origin: origin, force: forceLocationRefresh)
+            }
         })
     }
 

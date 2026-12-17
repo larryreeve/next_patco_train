@@ -37,8 +37,10 @@
 	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Bluetooth helps detect station arrivals during trip tracking when your location is unavailable.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>Next PATCO monitors station boundaries to detect arrival at your selected destination and update your return route and widgets, even when the app is not open.</string>
+	<string>Next PATCO uses significant location changes and station boundaries to refresh your widget as you approach the station and update your return route on arrival, even when the app is not open.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Next PATCO uses your location to find nearby stations and detect destination arrival during your trip, including while the screen is locked.</string>
 	<key>NSSupportsLiveActivities</key>
@@ -48,6 +50,7 @@
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>location</string>
+		<string>bluetooth-central</string>
 	</array>
 	<key>UILaunchScreen</key>
 	<dict/>

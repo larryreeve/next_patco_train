@@ -1,5 +1,8 @@
 import Observation
 import Foundation
+#if os(iOS)
+import WidgetKit
+#endif
 
 enum SavedRoutesFeature {
     // Disable the experiment without changing route selection or stored favorites.
@@ -12,6 +15,10 @@ struct SavedRoute: Codable, Identifiable, Equatable {
     var name: String
     let originId: String
     let destinationId: String
+    var drivingStationMinutes: Int? = nil
+    var walkingStationMinutes: Int? = nil
+    var drivingMinutes: Int { min(30, max(0, drivingStationMinutes ?? 3)) }
+    var walkingMinutes: Int { min(30, max(0, walkingStationMinutes ?? 2)) }
 
     func matches(originId: String?, destinationId: String?) -> Bool {
         self.originId == originId && self.destinationId == destinationId
@@ -50,6 +57,7 @@ final class SavedRouteStore {
                 && ids.insert($0.id).inserted
                 && pairs.insert([$0.originId, $0.destinationId]).inserted
         }
+        publishStationTime()
     }
 
     func setShortcutsEnabled(_ enabled: Bool) {
@@ -88,14 +96,19 @@ final class SavedRouteStore {
     }
 
     @discardableResult
-    func save(id: UUID, name: String, originId: String, destinationId: String) -> Bool {
+    func save(id: UUID, name: String, originId: String, destinationId: String, drivingMinutes: Int? = nil, walkingMinutes: Int? = nil) -> Bool {
         let name = Self.cleanedName(name)
         guard isNameAvailable(name, excluding: id), !originId.isEmpty, !destinationId.isEmpty,
               originId != destinationId else { return false }
         guard !routes.contains(where: {
             $0.id != id && $0.matches(originId: originId, destinationId: destinationId)
         }) else { return false }
-        let updated = SavedRoute(id: id, name: name, originId: originId, destinationId: destinationId)
+        let existing = routes.first(where: { $0.id == id })
+        let driving = drivingMinutes ?? existing?.drivingMinutes ?? 3
+        let walking = walkingMinutes ?? existing?.walkingMinutes ?? 2
+        guard (0...30).contains(driving), (0...30).contains(walking) else { return false }
+        let updated = SavedRoute(id: id, name: name, originId: originId, destinationId: destinationId,
+                                 drivingStationMinutes: driving, walkingStationMinutes: walking)
         if let index = routes.firstIndex(where: { $0.id == id }) {
             routes[index] = updated
         } else {
@@ -145,5 +158,19 @@ final class SavedRouteStore {
     private func persist() {
         guard let data = try? JSONEncoder().encode(routes) else { return }
         defaults.set(data, forKey: Self.storageKey)
+        publishStationTime()
+        #if os(iOS)
+        WidgetRefreshHealth.recordReload("Saved routes changed")
+        InstalledWidgets.reload()
+        #endif
+    }
+
+    private func publishStationTime() {
+        var values: [String: [String: [String: Int]]] = [:]
+        for route in routes {
+            values[route.originId, default: [:]][route.destinationId] = ["driving": route.drivingMinutes, "walking": route.walkingMinutes]
+        }
+        let shared = defaults === UserDefaults.standard ? SharedRouteStationTime.defaults : defaults
+        shared.set(values, forKey: SharedRouteStationTime.key)
     }
 }

@@ -3,6 +3,9 @@ import CryptoKit
 
 enum SpecialScheduleRefreshPolicy {
     static let widgetInterval: TimeInterval = 60 * 60
+    static func widgetCheckInterval(for date: Date, now: Date) -> TimeInterval {
+        PATCOClock.calendar.isDate(date, inSameDayAs: now) ? 30 * 60 : widgetInterval
+    }
     static let todayAppInterval: TimeInterval = 15 * 60
 
     static func appInterval(for date: Date, calendar: Calendar, now: Date = Date()) -> TimeInterval {
@@ -20,6 +23,14 @@ struct SpecialScheduleCheck: Codable, Sendable, Equatable {
     var detail: String
     var sourceURL: URL?
     var fingerprint: String?
+    var pdfETag: String?
+
+    static func strongETag(_ value: String?) -> String? {
+        guard let value, value.count >= 2, value.first == "\"", value.last == "\"",
+              value.dropFirst().dropLast().utf8.allSatisfy({ $0 == 33 || (35...126).contains($0) })
+        else { return nil }
+        return value
+    }
     var reader: String?
     var page: Int?
     var direction: String?
@@ -48,15 +59,35 @@ struct SpecialScheduleBatch: Sendable {
 
 /// One atomic file contains both timetable data and evidence that each day was checked.
 struct SpecialScheduleSnapshot: Codable {
-    static let maximumDays = 64
-    struct Day: Codable {
+    // Seven past days, today, fourteen future days, plus two spare records.
+    static let maximumDays = 24
+    // Either background callback may arrive first, even across extension launches.
+    enum PDFStep: Codable, Sendable, Equatable {
+        case listed
+        case unchanged(String)
+        case validated(String, String?)
+        case parsed(PATCOSpecialSchedule, SpecialScheduleCheck)
+        case failed(SpecialScheduleCheck)
+    }
+
+    struct Day: Codable, Equatable {
         var schedule: PATCOSpecialSchedule?
         var requestID: UUID?
+        var backgroundRequest: Bool?
+        var pendingPDF: PDFStep?
         var lastAttemptAt: Date?
         var lastSuccessAt: Date?
         var failed = true
         var failures = 0
         var lastCheck: SpecialScheduleCheck?
+
+        var knownPDF: SpecialScheduleLink? {
+            guard let schedule, let lastCheck, let lastSuccessAt,
+                  lastCheck.checkedAt == lastSuccessAt, lastCheck.stage == "Parsed",
+                  lastCheck.sourceURL == schedule.sourceURL, lastCheck.fingerprint?.count == 64,
+                  lastCheck.retainedPreviousSchedule != true else { return nil }
+            return SpecialScheduleLink(title: schedule.title, date: schedule.serviceDate, url: schedule.sourceURL)
+        }
 
         func retryDate(interval: TimeInterval) -> Date? {
             if failed {
@@ -79,7 +110,7 @@ struct SpecialScheduleSnapshot: Codable {
         let calendar = PATCOClock.calendar
         guard SharedCacheValidation.date(now), dates.allSatisfy(SharedCacheValidation.date),
               let earliest = calendar.date(byAdding: .day, value: -7, to: now),
-              let latest = calendar.date(byAdding: .day, value: 45, to: now) else {
+              let latest = calendar.date(byAdding: .day, value: 14, to: now) else {
             throw CocoaError(.fileReadCorruptFile)
         }
         var protected = Set(dates.map { Self.key($0) })
@@ -110,7 +141,14 @@ struct SpecialScheduleSnapshot: Codable {
         return Self.digest(schedules)
     }
 
-    var verificationRevision: String { Self.digest(self) }
+    var verificationRevision: String {
+        // A partial transfer does not change the timetable or its warning.
+        var visible = self
+        for (key, day) in days where day.pendingPDF != nil {
+            visible.days[key]?.pendingPDF = nil
+        }
+        return Self.digest(visible)
+    }
 
     static func digest<T: Encodable>(_ value: T) -> String {
         let encoder = JSONEncoder()
@@ -135,25 +173,38 @@ struct SpecialScheduleSnapshot: Codable {
 
     func nextCheck(after now: Date) -> Date {
         let dates = Self.window(now).map { date in
-            days[Self.key(date)]?.retryDate(interval: SpecialScheduleRefreshPolicy.widgetInterval) ?? now
+            days[Self.key(date)]?.retryDate(interval: SpecialScheduleRefreshPolicy.widgetCheckInterval(for: date, now: now)) ?? now
         }
         return max(now.addingTimeInterval(60), dates.min() ?? now)
     }
 
-    static let widgetWarningAge: TimeInterval = 3 * 60 * 60
+    static let widgetWarningAge = SpecialScheduleRefreshPolicy.widgetInterval
     // Allow the listing and up to three PDFs time to finish after the UI stops waiting.
     static let checkWarningDelay: TimeInterval = 90
 
-    func widgetStatus(for date: Date, at now: Date) -> String? {
-        // A retained, usable special schedule is not invalidated by an old check.
-        if days[Self.key(date)]?.schedule != nil { return nil }
-        if unappliedPDFURL(for: date) != nil { return "Special schedule not applied" }
-        let relevant = [days[Self.key(date)]]
-        let checked = relevant.compactMap { $0?.lastSuccessAt }.filter { $0 <= now }
-        guard checked.count == relevant.count, let oldest = checked.min() else {
-            return "A special schedule may apply"
+    func verificationState(for date: Date, at now: Date) -> String {
+        guard let day = days[Self.key(date)] else { return "Not checked" }
+        if day.requestID != nil {
+            if let start = day.lastAttemptAt, now.timeIntervalSince(start) >= Self.checkWarningDelay {
+                return "Check delayed"
+            }
+            return "Checking"
         }
-        return now.timeIntervalSince(oldest) >= Self.widgetWarningAge ? "A special schedule may apply" : nil
+        if day.failed, day.lastCheck != nil { return "Check failed" }
+        guard let success = day.lastSuccessAt, success <= now else { return "Not checked" }
+        return now.timeIntervalSince(success) >= Self.widgetWarningAge ? "Check overdue" : "Verified"
+    }
+
+    func widgetStatus(for date: Date, at now: Date) -> String? {
+        if unappliedPDFURL(for: date) != nil { return "Special schedule not applied" }
+        let day = days[Self.key(date)]
+        let failed = day?.failed == true && day?.requestID == nil && day?.lastCheck != nil
+        guard let checked = day?.lastSuccessAt, checked <= now else {
+            return failed ? "Schedule check failed" : "Schedule not verified"
+        }
+        guard now.timeIntervalSince(checked) >= Self.widgetWarningAge else { return nil }
+        let time = PATCOClock.timeText(checked, relativeTo: now)
+        return failed ? "Check failed. Last verified at \(time)" : "Schedule last checked at \(time)"
     }
 
     func unappliedPDFURL(for date: Date) -> URL? {
@@ -168,8 +219,7 @@ struct SpecialScheduleSnapshot: Codable {
                 [$0.addingTimeInterval(Self.checkWarningDelay)]
             } ?? []
             guard let checked = day.lastSuccessAt else { return pending }
-            return pending + [checked.addingTimeInterval(SpecialScheduleRefreshPolicy.widgetInterval),
-                    checked.addingTimeInterval(Self.widgetWarningAge)]
+            return pending + [checked.addingTimeInterval(Self.widgetWarningAge)]
         }
             .filter { $0 > now && $0 < now.addingTimeInterval(24 * 3600) }
     }
@@ -194,8 +244,8 @@ struct SpecialScheduleSnapshotStore: @unchecked Sendable {
         try await Self.enqueueWrite { try begin(dates: dates, now: now, interval: interval, force: force) }
     }
 
-    func completeAsync(_ request: Request, batch: SpecialScheduleBatch, now: Date) async throws -> Bool {
-        try await Self.enqueueWrite { try complete(request, batch: batch, now: now) }
+    func completeAsync(_ request: Request, batch: SpecialScheduleBatch, now: Date, changesOnly: Bool = false) async throws -> Bool {
+        try await Self.enqueueWrite { try complete(request, batch: batch, now: now, changesOnly: changesOnly) }
     }
 
     static var shared: Self {
@@ -246,31 +296,40 @@ struct SpecialScheduleSnapshotStore: @unchecked Sendable {
     private func transaction<T>(_ body: (inout SpecialScheduleSnapshot) throws -> T) throws -> T {
         try SharedRoutePersistence.withCoordinatedAccess(root: directory, lockName: "special-schedules.lock") {
             var snapshot = try read()
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.sortedKeys]
-            let before = try encoder.encode(snapshot)
+            let before = snapshot.days
             let result = try body(&snapshot)
-            let encoded = try encoder.encode(snapshot)
-            guard encoded.count <= Self.maximumBytes else { throw CocoaError(.fileWriteOutOfSpace) }
-            // Avoid publishing a new file for a throttled read-only check.
-            if before != encoded || !FileManager.default.fileExists(atPath: file.path) {
+            // Throttled checks share the dictionary storage and require no encoding.
+            if before != snapshot.days || !FileManager.default.fileExists(atPath: file.path) {
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.sortedKeys]
+                let encoded = try encoder.encode(snapshot)
+                guard encoded.count <= Self.maximumBytes else { throw CocoaError(.fileWriteOutOfSpace) }
                 try encoded.write(to: file, options: .atomic)
             }
             return result
         }
     }
 
-    struct Request: Sendable {
+    struct Request: Codable, Sendable {
         let id: UUID
         let dates: [Date]
     }
 
-    func begin(dates: [Date], now: Date, interval: TimeInterval, force: Bool) throws -> Request? {
-        try transaction { snapshot in
+    func begin(dates: [Date], now: Date, interval: TimeInterval, force: Bool,
+               background: Bool = false) throws -> Request? {
+        var replaced: [UUID: [Date]] = [:]
+        let next: Request? = try transaction { snapshot in
             try snapshot.prune(at: now, protecting: dates)
             let due = dates.filter { date in
+                if background, !force, let day = snapshot.days[SpecialScheduleSnapshot.key(date)],
+                   day.requestID != nil, let start = day.lastAttemptAt,
+                   (0..<SpecialScheduleSnapshot.checkWarningDelay).contains(now.timeIntervalSince(start)) {
+                    return false
+                }
                 guard !force, let day = snapshot.days[SpecialScheduleSnapshot.key(date)],
-                      let retry = day.retryDate(interval: interval), let attempted = day.lastAttemptAt,
+                      let retry = day.retryDate(interval: interval == SpecialScheduleRefreshPolicy.widgetInterval
+                        ? SpecialScheduleRefreshPolicy.widgetCheckInterval(for: date, now: now) : interval),
+                      let attempted = day.lastAttemptAt,
                       attempted <= now else { return true }
                 return now >= retry
             }
@@ -279,6 +338,11 @@ struct SpecialScheduleSnapshotStore: @unchecked Sendable {
             for date in due {
                 let key = SpecialScheduleSnapshot.key(date)
                 var day = snapshot.days[key] ?? .init()
+                if day.backgroundRequest == true, let id = day.requestID {
+                    replaced[id, default: []].append(date)
+                }
+                day.backgroundRequest = background ? true : nil
+                day.pendingPDF = nil
                 day.requestID = request.id
                 day.lastAttemptAt = now
                 day.failed = true // Also covers a process dying before completion.
@@ -286,17 +350,66 @@ struct SpecialScheduleSnapshotStore: @unchecked Sendable {
             }
             return request
         }
+        for (id, dates) in replaced {
+            let reason = force ? "Forced refresh" : (background ? "Background retry" : "App check")
+            WidgetRefreshHealth.recordActivity(.scheduleResult, reason: "\(reason) superseded pending transfer",
+                                               transfer: id, dates: dates, superseded: dates)
+        }
+        return next
+    }
+
+    // Never advance verification on the listing or the PDF alone. The normal
+    // completion transaction checks ownership again before publishing the pair.
+    func pairPDF(_ step: SpecialScheduleSnapshot.PDFStep, link: SpecialScheduleLink,
+                 requestID: UUID) throws -> SpecialScheduleBatch? {
+        try transaction { snapshot in
+            let key = SpecialScheduleSnapshot.key(link.date)
+            guard var day = snapshot.days[key], day.backgroundRequest == true,
+                  day.requestID == requestID, day.knownPDF == link else { return nil }
+            guard let previous = day.pendingPDF else {
+                day.pendingPDF = step
+                snapshot.days[key] = day
+                return nil
+            }
+            let received: SpecialScheduleSnapshot.PDFStep
+            switch (previous, step) {
+            case (.listed, _): received = step
+            case (_, .listed): received = previous
+            default: return nil
+            }
+            switch received {
+            case .listed: return nil
+            case .unchanged(let hash), .validated(let hash, _):
+                guard let schedule = day.schedule, var check = day.lastCheck,
+                      check.fingerprint == hash else { throw URLError(.cannotParseResponse) }
+                if case .validated(_, let tag) = received { check.pdfETag = tag }
+                check.detail = "Listing and unchanged PDF confirmed."
+                return .init(schedules: [schedule], completedDates: [link.date], checks: [key: check])
+            case .parsed(let schedule, let check):
+                return .init(schedules: [schedule], completedDates: [link.date], checks: [key: check])
+            case .failed(let check):
+                return .init(failedDates: [link.date], checks: [key: check])
+            }
+        }
     }
 
     @discardableResult
     func complete(_ request: Request, batch: SpecialScheduleBatch,
-                  now: Date) throws -> Bool {
+                  now: Date, changesOnly: Bool = false) throws -> Bool {
+        try completeReporting(request, batch: batch, now: now, changesOnly: changesOnly).reload
+    }
+
+    func completeReporting(_ request: Request, batch: SpecialScheduleBatch,
+                           now: Date, changesOnly: Bool) throws -> (reload: Bool, accepted: [Date]) {
         try transaction { snapshot in
-            var accepted = false
+            let previous = changesOnly ? snapshot.revision : nil
+            var warningChanged = false
+            var accepted: [Date] = []
             for date in request.dates {
                 let key = SpecialScheduleSnapshot.key(date)
                 guard var day = snapshot.days[key], day.requestID == request.id else { continue }
-                accepted = true
+                let priorWarning = snapshot.widgetStatus(for: date, at: now)
+                accepted.append(date)
                 let completed = batch.completedDates.contains { SpecialScheduleSnapshot.key($0) == key }
                 if completed && !batch.failedDates.contains(where: { SpecialScheduleSnapshot.key($0) == key }) {
                     day.schedule = batch.schedules.first { SpecialScheduleSnapshot.key($0.serviceDate) == key }
@@ -314,9 +427,12 @@ struct SpecialScheduleSnapshotStore: @unchecked Sendable {
                 check.retainedPreviousSchedule = day.failed && day.schedule != nil
                 day.lastCheck = check
                 day.requestID = nil
+                day.backgroundRequest = nil
+                day.pendingPDF = nil
                 snapshot.days[key] = day
+                if priorWarning != snapshot.widgetStatus(for: date, at: now) { warningChanged = true }
             }
-            return accepted
+            return (!accepted.isEmpty && (!changesOnly || warningChanged || previous != snapshot.revision), accepted)
         }
     }
 }

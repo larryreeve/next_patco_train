@@ -62,21 +62,23 @@ struct LockScreenRouteSyncCheck {
         XCTAssertTrue(unchanged.contains("applyCachedSpecialSchedules()"), "Reloading metadata must preserve active special schedules")
         let reverse = widget.components(separatedBy: "struct ReversePATCOWidgetRouteIntent")[1]
             .components(separatedBy: "struct TogglePATCOReachabilityModeIntent")[0]
-        XCTAssertTrue(reverse.contains("WidgetCenter.shared.reloadAllTimelines()"),
+        XCTAssertTrue(reverse.contains("InstalledWidgets.reload()"),
                      "One consolidated reload must update both Home and Lock Screen widgets")
         let provider = widget.components(separatedBy: "private struct PATCOLockScreenProvider")[1]
             .components(separatedBy: "private struct PATCOLockScreenView")[0]
         let cachedRoutePath = try XCTUnwrap(provider.range(of: "if SharedTripState.current() != nil"))
-        let asyncRefresh = try XCTUnwrap(provider.range(of: "Task {"))
+        let asyncRefresh = try XCTUnwrap(provider.range(of: "await WidgetScheduleTransfers.shared.submit()"))
         XCTAssertTrue(cachedRoutePath.lowerBound < asyncRefresh.lowerBound,
-                     "Route synchronization must bypass the async GPS request")
-        XCTAssertTrue(provider.contains("SharedStorageExecutor.enqueue { buildTimeline(completion: callback.call) }"))
+                     "Route synchronization must bypass background schedule work")
+        let installed = try XCTUnwrap(provider.range(of: "guard await InstalledWidgets.refresh().contains(.lock)"))
+        let build = try XCTUnwrap(provider.range(of: "SharedStorageExecutor.enqueue { buildTimeline"))
+        XCTAssertLessThan(installed.lowerBound, build.lowerBound)
+        XCTAssertTrue(provider.contains("SharedStorageExecutor.enqueue { buildTimeline(authorized: authorized, completion: callback.call) }"))
         XCTAssertTrue(provider.contains("SharedStorageExecutor.enqueue { buildSnapshot(completion: callback.call) }"))
         XCTAssertFalse(provider.contains("Task { @MainActor in"), "Storage preparation must not inherit the main actor")
-        XCTAssertTrue(provider.contains("$0.revision != SharedDiagnosticState.snapshot(for: .lockScreen)?.revision"))
+        XCTAssertTrue(provider.contains("lockScreen.lastPreparedRevision"))
+        XCTAssertFalse(provider.contains("SharedDiagnosticState.snapshot(for: .lockScreen)"))
         XCTAssertTrue(provider.contains("callback.call(makeCurrentTimeline("))
-        XCTAssertTrue(provider.contains("await NextPATCOTrainWidgetProvider().specialSchedulesForDepartureWindow(from: Date())"),
-                     "Lock Screen-only installations must fetch special schedules")
         XCTAssertTrue(provider.contains("timeline.entries.first?.routeRevision != SharedRouteCoordinator.current()?.revision"))
         XCTAssertTrue(provider.contains("let routeRevision = shared?.routeRevision ?? startingRevision"),
                      "Lock Screen must not relabel an old result after a double reversal")
@@ -87,12 +89,12 @@ struct LockScreenRouteSyncCheck {
         XCTAssertTrue(refresh.contains("updateSharedTrip(store: PATCOScheduleStore()"))
         XCTAssertTrue(refresh.contains("WidgetRefreshState.actionCompleted()"))
         XCTAssertTrue(refresh.contains("reloadWidgets: false"))
-        XCTAssertTrue(refresh.contains("specialSchedulesForDepartureWindow(from: Date(), force: true)"))
-        let specialFetch = widget.components(separatedBy: "func specialSchedulesForDepartureWindow")[1]
-            .components(separatedBy: "func selectedRoute")[0]
-        XCTAssertTrue(specialFetch.contains("SpecialScheduleRefreshDeadline.wait"))
-        XCTAssertTrue(specialFetch.contains("result?.schedules ?? cached"))
-        XCTAssertTrue(!refresh.contains("WidgetCenter.shared.reload"), "The interactive button already guarantees its own reload")
+        XCTAssertTrue(refresh.contains("await WidgetScheduleTransfers.shared.submit(force: true)"))
+        let transfers = try String(contentsOfFile: "NextPATCOTrainWidget/WidgetScheduleTransfers.swift", encoding: .utf8)
+        XCTAssertTrue(transfers.contains("RefreshDeadline<Bool>.wait"))
+        XCTAssertTrue(transfers.contains("guard !InstalledWidgets.current.isEmpty else { return }"))
+        XCTAssertTrue(provider.contains("SharedSpecialScheduleCache.snapshot()"))
+        XCTAssertFalse(refresh.contains("InstalledWidgets.reload"), "The interactive button already guarantees its own reload")
         XCTAssertTrue(!refresh.contains("WidgetLocationProvider.currentLocation") && !refresh.contains("WidgetInteractiveRefresh"))
         XCTAssertTrue(!refresh.contains("SharedRouteCoordinator.reverse") && !refresh.contains("SharedRouteCoordinator.commit"))
         let view = widget.components(separatedBy: "private struct PATCOLockScreenView")[1]

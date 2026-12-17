@@ -5,7 +5,6 @@ struct SavedRouteShortcuts: View {
     let stations: [Station]
     let originId: String?
     let destinationId: String?
-    var showLastTrain: (() -> Void)? = nil
     let onSelect: (SavedRoute) -> Void
     @State private var showsManager = false
     @State private var editingRoute: SavedRoute?
@@ -88,24 +87,16 @@ struct SavedRouteShortcuts: View {
     }
 
     private var manageRoutesButton: some View {
-        Menu {
-            Button("Manage saved routes", systemImage: "bookmark") {
-                showsManager = true
-            }
-            if let showLastTrain {
-                Button("Last train tonight", systemImage: "moon.stars", action: showLastTrain)
-                    .disabled(originId == nil || destinationId == nil || originId == destinationId)
-                    .accessibilityIdentifier("home.lastTrain")
-            }
+        Button {
+            showsManager = true
         } label: {
             Image(systemName: "ellipsis")
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
-        .accessibilityLabel("Route options")
-        .menuOrder(.fixed)
+        .accessibilityLabel("Manage saved routes")
         .accessibilityIdentifier("home.route.options")
-        .help("Route options")
+        .help("Manage saved routes")
     }
 
     private var currentRouteAction: some View {
@@ -140,7 +131,7 @@ private struct SavedRoutesManager: View {
     var body: some View {
         NavigationStack {
             List {
-                Section {
+                PATCOBrandedSection {
                     if store.routes.isEmpty {
                         Text("No saved routes").foregroundStyle(.secondary)
                         Button(action: addRoute) {
@@ -182,36 +173,30 @@ private struct SavedRoutesManager: View {
             .listStyle(.insetGrouped)
             .contentMargins(.top, 12, for: .scrollContent)
             .environment(\.editMode, $editMode)
-            .tint(.primary)
+            .tint(Color.patcoWine)
+            .scrollContentBackground(.hidden)
             .navigationTitle("Saved routes")
-            .navigationBarTitleDisplayMode(.inline)
+            .modifier(PATCOBrandedTabSurface())
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        withAnimation {
-                            editMode = editMode.isEditing ? .inactive : .active
-                        }
-                    } label: {
-                        Text(editMode.isEditing ? "Done" : "Reorder")
-                            .font(.body)
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .frame(minWidth: 78, minHeight: 44)
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.primary)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .disabled(store.routes.count < 2 && !editMode.isEditing)
-                }
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button(action: addRoute) {
-                        Image(systemName: "plus")
-                    }
-                    .accessibilityLabel("Add Route")
-                    .help("Add Route")
-                    .disabled(stations.count < 2)
-                    Button { dismiss() } label: { Image(systemName: "xmark") }
-                        .accessibilityLabel("Close saved routes")
+                if editMode.isEditing {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { withAnimation { editMode = .inactive } }
+                            .buttonStyle(PATCOToolbarButtonStyle.done)
+                    }.patcoFlatToolbar()
+                } else {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("Reorder") { withAnimation { editMode = .active } }
+                            .buttonStyle(PATCOToolbarButtonStyle())
+                            .disabled(store.routes.count < 2)
+                    }.patcoFlatToolbar()
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        Button(action: addRoute) { Image(systemName: "plus") }
+                            .buttonStyle(PATCOToolbarButtonStyle())
+                            .accessibilityLabel("Add Route")
+                            .help("Add Route")
+                            .disabled(stations.count < 2)
+                        PATCOCloseButton(label: "Close saved routes") { dismiss() }
+                    }.patcoFlatToolbar()
                 }
             }
             .onChange(of: store.routes.count) { _, count in
@@ -228,6 +213,8 @@ private struct SavedRoutesManager: View {
             }
             #endif
         }
+        .environment(\.colorScheme, .light)
+        .presentationBackground(Color.patcoWine)
         .presentationDetents(dynamicTypeSize.isAccessibilitySize ? [.large] : [.medium, .large])
     }
 
@@ -251,12 +238,16 @@ private struct SavedRoutesManager: View {
                     .font(.body)
                     .foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
+                Text("Station time: \(route.drivingMinutes) min driving, \(route.walkingMinutes) min walking")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if !editMode.isEditing {
                 Image(systemName: "pencil")
                     .font(.body)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.patcoWine)
                     .frame(width: 44, height: 44)
                     .accessibilityHidden(true)
             }
@@ -275,6 +266,8 @@ private struct SavedRouteEditor: View {
     @State private var name: String
     @State private var originId: String
     @State private var destinationId: String
+    @State private var drivingMinutes: Int
+    @State private var walkingMinutes: Int
     @State private var showsDeleteConfirmation = false
     @State private var showsReverseRouteOffer = false
     @State private var showsDiscardConfirmation = false
@@ -288,12 +281,15 @@ private struct SavedRouteEditor: View {
         _name = State(initialValue: route.name)
         _originId = State(initialValue: route.originId)
         _destinationId = State(initialValue: route.destinationId)
+        _drivingMinutes = State(initialValue: route.drivingMinutes)
+        _walkingMinutes = State(initialValue: route.walkingMinutes)
     }
 
     private var isExisting: Bool { store.routes.contains { $0.id == route.id } }
 
     private var hasUnsavedChanges: Bool {
         route.hasChanges(name: name, originId: originId, destinationId: destinationId)
+            || drivingMinutes != route.drivingMinutes || walkingMinutes != route.walkingMinutes
     }
 
     private var nameValidationMessage: String? {
@@ -325,13 +321,13 @@ private struct SavedRouteEditor: View {
     private var canSave: Bool {
         !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && nameValidationMessage == nil && validationMessage == nil
-            && (!isExisting || route.hasChanges(name: name, originId: originId, destinationId: destinationId))
+            && (!isExisting || hasUnsavedChanges)
     }
 
     var body: some View {
         NavigationStack {
             Form {
-                Section {
+                PATCOBrandedSection {
                     routeNameField
                     if let nameValidationMessage {
                         Text(nameValidationMessage).font(.footnote).foregroundStyle(.secondary)
@@ -357,6 +353,8 @@ private struct SavedRouteEditor: View {
                                 name = duplicateRoute.name
                                 originId = duplicateRoute.originId
                                 destinationId = duplicateRoute.destinationId
+                                drivingMinutes = duplicateRoute.drivingMinutes
+                                walkingMinutes = duplicateRoute.walkingMinutes
                             } label: {
                                 Label("Edit", systemImage: "pencil")
                                     .labelStyle(.titleAndIcon)
@@ -365,15 +363,29 @@ private struct SavedRouteEditor: View {
                                     .frame(minWidth: 44, minHeight: 44)
                             }
                             .buttonStyle(.borderless)
-                            .tint(.blue)
+                            .tint(Color.patcoWine)
                             .accessibilityLabel("Edit saved route \(duplicateRoute.name)")
                         }
                     } else if let validationMessage {
                         Text(validationMessage).font(.footnote).foregroundStyle(.secondary)
                     }
                 }
+                PATCOBrandedSection {
+                    Stepper(value: $drivingMinutes, in: 0...30) {
+                        Label("Driving: \(drivingMinutes) min", systemImage: "car.fill")
+                    }
+                    .accessibilityIdentifier("savedRoute.drivingStationTime")
+                    Stepper(value: $walkingMinutes, in: 0...30) {
+                        Label("Walking: \(walkingMinutes) min", systemImage: "figure.walk")
+                    }
+                    .accessibilityIdentifier("savedRoute.walkingStationTime")
+                } header: {
+                    Text("Time at the station")
+                } footer: {
+                    Text("These values replace the defaults: 3 min when driving and 2 min when walking.")
+                }
                 if isExisting {
-                    Section {
+                    PATCOBrandedSection {
                         Button(role: .destructive) { showsDeleteConfirmation = true } label: {
                             Label("Delete route", systemImage: "trash")
                                 .labelStyle(.titleAndIcon)
@@ -382,41 +394,38 @@ private struct SavedRouteEditor: View {
                 }
             }
             .navigationTitle(isExisting ? "Edit route" : "Add Route")
-            .navigationBarTitleDisplayMode(.inline)
-            .tint(.primary)
+            .modifier(PATCOBrandedTabSurface())
+            .tint(Color.patcoWine)
+            .scrollContentBackground(.hidden)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") {
                         if hasUnsavedChanges { showsDiscardConfirmation = true }
                         else { dismiss() }
                     }
-                }
+                    .buttonStyle(PATCOToolbarButtonStyle())
+                }.patcoFlatToolbar()
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save", action: save).disabled(!canSave)
-                }
+                    Button("Save", action: save)
+                        .buttonStyle(PATCOToolbarButtonStyle.done)
+                        .disabled(!canSave)
+                }.patcoFlatToolbar()
             }
-            .alert("Delete \"\(route.name)\"?", isPresented: $showsDeleteConfirmation) {
-                Button("Delete route", role: .destructive) {
-                    store.delete(id: route.id)
-                    dismiss()
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("This removes the saved route.")
-            }
-            .alert("Route saved", isPresented: $showsReverseRouteOffer) {
-                Button("Save reverse route", action: prepareReverseRoute)
-                Button("Done", role: .cancel) { dismiss() }
-            } message: {
-                Text("Save the reverse route too?")
-            }
+            .patcoDialog("Delete \"\(route.name)\"?", isPresented: $showsDeleteConfirmation,
+                         message: "This removes the saved route.", confirm: "Delete route", destructive: true, action: {
+                store.delete(id: route.id)
+                dismiss()
+            })
+            .patcoDialog("Route saved", isPresented: $showsReverseRouteOffer,
+                         message: "Save the reverse route too?", confirm: "Save reverse route",
+                         cancel: "Done", onCancel: { dismiss() }, action: prepareReverseRoute)
             .onAppear { nameIsFocused = !isExisting }
         }
+        .environment(\.colorScheme, .light)
+        .presentationBackground(Color.patcoWine)
         .interactiveDismissDisabled(hasUnsavedChanges)
-        .confirmationDialog("Discard unsaved changes?", isPresented: $showsDiscardConfirmation, titleVisibility: .visible) {
-            Button("Discard changes", role: .destructive) { dismiss() }
-            Button("Keep editing", role: .cancel) {}
-        }
+        .patcoDialog("Discard unsaved changes?", isPresented: $showsDiscardConfirmation,
+                     confirm: "Discard changes", destructive: true, cancel: "Keep editing", action: { dismiss() })
     }
 
     private var routeNameField: some View {
@@ -433,11 +442,11 @@ private struct SavedRouteEditor: View {
                 .frame(minWidth: 120, maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .overlay {
                     RoundedRectangle(cornerRadius: 6)
-                        .strokeBorder(nameIsFocused ? Color.blue.opacity(0.7) : Color.primary.opacity(0.25), lineWidth: 1)
+                        .strokeBorder(nameIsFocused ? Color.patcoWine.opacity(0.7) : Color.primary.opacity(0.25), lineWidth: 1)
                         .allowsHitTesting(false)
                 }
                 .focused($nameIsFocused)
-                .tint(.blue)
+                .tint(Color.patcoWine)
                 .submitLabel(.done)
                 .onSubmit(save)
                 .onChange(of: name) { _, value in name = String(value.prefix(24)) }
@@ -460,7 +469,7 @@ private struct SavedRouteEditor: View {
                     .padding(.vertical, 8)
             }
             .buttonStyle(.borderless)
-            .tint(.blue)
+            .tint(Color.patcoWine)
             .accessibilityLabel("Name route \(suggestion)")
         }
     }
@@ -508,7 +517,8 @@ private struct SavedRouteEditor: View {
     private func save() {
         guard canSave else { return }
         let isFirstRoute = store.routes.isEmpty
-        if store.save(id: route.id, name: name, originId: originId, destinationId: destinationId) {
+        if store.save(id: route.id, name: name, originId: originId, destinationId: destinationId,
+                      drivingMinutes: drivingMinutes, walkingMinutes: walkingMinutes) {
             if isFirstRoute, let savedRoute = store.savedRoute(originId: originId, destinationId: destinationId) {
                 route = savedRoute
                 name = savedRoute.name
@@ -527,6 +537,8 @@ private struct SavedRouteEditor: View {
         name = reverse.name
         originId = reverse.originId
         destinationId = reverse.destinationId
+        drivingMinutes = reverse.drivingMinutes
+        walkingMinutes = reverse.walkingMinutes
         nameIsFocused = !isExisting
     }
 }

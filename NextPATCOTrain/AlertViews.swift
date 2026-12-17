@@ -12,8 +12,36 @@ struct VisibleAlert: Identifiable {
         }
 
         self.title = title
-        self.url = alert.url
+        self.url = alert.url ?? URL(string: "https://www.ridepatco.org/schedules/alerts_more.asp")
         self.id = "\(title.lowercased())|\(alert.url?.absoluteString ?? "")"
+    }
+}
+
+extension Array where Element == VisibleAlert {
+    func relevant(to route: [Station], among stations: [Station], direction: String?) -> [VisibleAlert] {
+        guard !route.isEmpty else { return self }
+
+        func words(_ text: String) -> String {
+            " " + text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+                .map { $0 == "st" ? "street" : String($0) }
+                .joined(separator: " ") + " "
+        }
+        let routeIDs = Set(route.map(\.id))
+        let stationWords = stations.map { ($0.id, words($0.name)) }
+        return filter { alert in
+            let title = words(alert.title)
+            let namedStations = stationWords.filter { title.contains($0.1) }
+            let isSystemwide = [" all stations ", " systemwide ", " system wide ", " all trains "]
+                .contains { title.contains($0) }
+            if isSystemwide { return true }
+            let east = title.contains(" eastbound ")
+            let west = title.contains(" westbound ")
+            if east != west, let direction, direction != (east ? "Eastbound" : "Westbound") {
+                return false
+            }
+            // Multiple named stations can describe a segment, not just its endpoints.
+            return namedStations.count != 1 || namedStations.contains { routeIDs.contains($0.0) }
+        }
     }
 }
 

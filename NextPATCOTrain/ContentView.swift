@@ -12,36 +12,58 @@ struct ContentView: View {
         upgradePolicy.requiredUpdate != nil && model.tripProgress.session?.isActive(at: upgradeCheckTime) != true
     }
     private let refreshTimer = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
-    private let foregroundLocationRefreshTimer = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
-    private let alertRefreshTimer = Timer.publish(every: 120, on: .main, in: .common).autoconnect()
-    private let specialScheduleRefreshTimer = Timer.publish(every: 60, on: .main, in: .common).autoconnect()
+    @State private var nextAlertCheck = Date().addingTimeInterval(120)
+    @State private var nextScheduleCheck = Date().addingTimeInterval(60)
 
     private var lifecycleContent: some View {
         AnyView(HomeScreenContent(model: model))
             .onAppear {
                 model.scenePhase = scenePhase
                 BluetoothStationObserver.shared.update(session: model.tripProgress.session, foreground: scenePhase == .active,
-                    location: model.locationProvider.currentLocation)
+                    location: model.locationProvider.currentLocation, lifecycle: String(describing: scenePhase))
                 SharedWidgetDiagnostics.record("App opened", detail: "Main screen appeared")
                 model.route.applyDefaultsIfNeeded()
                 model.locationProvider.onLocationUpdate = { [weak screenModel = model] location in
-                    screenModel?.handleLocationUpdate(location)
+                    guard let screenModel else { return }
+                    BluetoothStationObserver.shared.update(session: screenModel.tripProgress.session,
+                        foreground: screenModel.scenePhase == .active, location: location, lifecycle: String(describing: screenModel.scenePhase))
+                    screenModel.handleLocationUpdate(location)
+                }
+                model.locationProvider.onLocationUnavailable = { [weak screenModel = model] in
+                    guard let screenModel else { return }
+                    BluetoothStationObserver.shared.update(session: screenModel.tripProgress.session,
+                        foreground: screenModel.scenePhase == .active, location: nil, lifecycle: String(describing: screenModel.scenePhase))
                 }
                 DestinationRegionMonitor.shared.onArrival = { [weak screenModel = model] in
                     guard let screenModel else { return }
                     screenModel.locationProvider.endJourneyTracking(reloadWidgets: false)
                     screenModel.refreshDepartures()
                 }
-                model.applyCachedSpecialSchedules()
                 model.prepareLocationAccess()
-                model.refreshDepartures()
+                if scenePhase != .active {
+                    model.applyCachedSpecialSchedules()
+                    model.refreshDepartures()
+                }
                 // onChange is not an initial-value callback. Recover existing widgets
                 // even when this view first appears in an already-active scene.
-                model.requestWidgetReload(reason: "Main screen opened", force: true)
+                model.requestForegroundReload(reason: "Main screen opened")
                 model.refreshForForeground()
             }
-            .onReceive(refreshTimer) { _ in
+            .onReceive(refreshTimer) { now in
                 guard scenePhase == .active else { return }
+                if upgradePolicy.requiredUpdate != nil { upgradeCheckTime = now }
+                if now.addingTimeInterval(1) >= nextAlertCheck {
+                    nextAlertCheck = now.addingTimeInterval(120)
+                    model.alertProvider.refresh()
+                }
+                if now.addingTimeInterval(1) >= nextScheduleCheck {
+                    nextScheduleCheck = now.addingTimeInterval(60)
+                    if model.schedule.isViewingToday {
+                        model.schedule.specialSchedules.refresh()
+                    } else {
+                        Task { await model.checkFutureSpecialSchedule(for: model.schedule.selectedScheduleDate) }
+                    }
+                }
                 if model.route.estimatedStationAt.map({ Date().timeIntervalSince($0) > 15 }) ?? (model.locationProvider.currentLocation.map({
                     !CurrentStationEvidence.isPresenceReading($0, now: Date())
                         || (model.route.currentStationId != nil && model.route.stationAtCurrentLocation($0)?.id != model.route.currentStationId)
@@ -54,9 +76,7 @@ struct ContentView: View {
                 model.applyCachedSpecialSchedules()
                 model.refreshDepartures()
                 model.route.completeDestinationArrivalIfNeeded()
-            }
-            .onReceive(foregroundLocationRefreshTimer) { _ in
-                guard scenePhase == .active else { return }
+                guard !model.locationProvider.idleBrowsing else { return }
                 // Continuous updates already supply arrival fixes; request only when they have gone stale.
                 if let location = model.locationProvider.currentLocation,
                    LocationGuidancePolicy.isUsable(location, maxAge: 15) { return }
@@ -66,51 +86,55 @@ struct ContentView: View {
                 }
                 model.locationProvider.requestLocation(force: false)
             }
-            .onReceive(alertRefreshTimer) { _ in
-                guard scenePhase == .active else { return }
-                model.alertProvider.refresh()
-            }
             .onReceive(NotificationCenter.default.publisher(for: PATCOLiveActivityStarter.activityDidChangeNotification)) { _ in
                 model.liveTripRevision += 1
             }
-            .onReceive(specialScheduleRefreshTimer) { _ in
-                guard scenePhase == .active else { return }
-                if model.schedule.isViewingToday {
-                    model.schedule.specialSchedules.refresh()
-                } else {
-                    Task { await model.checkFutureSpecialSchedule(for: model.schedule.selectedScheduleDate) }
+            .onChange(of: scenePhase, initial: true) { old, phase in
+                if phase == .active {
+                    DestinationRegionMonitor.shared.refreshWidgetMonitoring(foreground: true)
                 }
-            }
-            .onChange(of: scenePhase) { _, phase in
+                if old == phase {
+                    return
+                }
                 BluetoothStationObserver.shared.update(session: model.tripProgress.session, foreground: phase == .active,
-                    location: model.locationProvider.currentLocation)
+                    location: model.locationProvider.currentLocation, lifecycle: String(describing: phase))
                 model.handleScenePhaseChange(phase)
             }
             .onReceive(model.tripProgress.$session) { session in
+                if let session, session.completed {
+                    DepartureReminders.shared.endTrip(departure: session.departure, origin: session.originName, destination: session.destinationName)
+                }
                 BluetoothStationObserver.shared.update(session: session, foreground: scenePhase == .active,
-                    location: model.locationProvider.currentLocation)
+                    location: model.locationProvider.currentLocation, lifecycle: String(describing: scenePhase))
             }
-            .onChange(of: model.locationProvider.currentLocation) { _, location in
-                BluetoothStationObserver.shared.update(session: model.tripProgress.session, foreground: scenePhase == .active,
-                    location: location)
+            .onReceive(model.tripProgress.$progress) { progress in
+                let detected = Set(progress.detectedStationIds.compactMap {
+                    model.schedule.store.station(for: $0)?.name
+                })
+                BluetoothStationObserver.shared.updateGPSStations(detected, journeyID: model.tripProgress.tripKey)
+            }
+            .onReceive(BluetoothStationObserver.shared.$marks) { marks in
+                Task { @MainActor in
+                    await model.completeBluetoothDestinationIfNeeded(marks)
+                }
             }
             .onChange(of: model.schedule.store.stations) { _, _ in
                 model.route.applyDefaultsIfNeeded()
                 model.route.applyNearestStation(model.locationProvider.currentLocation)
                 model.refreshDepartures()
             }
+            .onChange(of: model.savedRouteStore.routes) { _, _ in
+                model.refreshDepartures()
+            }
             .onChange(of: model.route.originId) { _, _ in
-                model.showsEarlierDepartures = false
                 model.refreshDepartures()
                 model.resolvePendingDepartureDeepLink()
             }
             .onChange(of: model.route.destinationId) { _, _ in
-                model.showsEarlierDepartures = false
                 model.refreshDepartures()
                 model.resolvePendingDepartureDeepLink()
             }
             .onChange(of: model.schedule.selectedScheduleDate) { _, _ in
-                model.showsEarlierDepartures = false
                 model.applyCachedSpecialSchedules()
                 model.refreshDepartures()
                 if model.schedule.isViewingToday,
@@ -139,7 +163,6 @@ struct ContentView: View {
                 upgradeCheckTime = Date()
                 Task { await upgradePolicy.check() }
             }
-            .onReceive(refreshTimer) { now in upgradeCheckTime = now }
             .fullScreenCover(isPresented: Binding(get: { requiresUpgrade }, set: { _ in })) {
                 RequiredUpgradeView(controller: upgradePolicy)
                     .interactiveDismissDisabled()
@@ -165,18 +188,13 @@ struct ContentView: View {
             .onOpenURL { url in
                 model.handleDeepLink(url)
             }
-            .alert("Enable Location?", isPresented: $model.isShowingLocationPermissionExplanation) {
-                Button("Enable Location") {
-                    model.hasSeenLocationPermissionExplanation = true
-                    model.requestLocationAccess()
-                }
-
-                Button("Not Now", role: .cancel) {
-                    model.hasSeenLocationPermissionExplanation = true
-                }
-            } message: {
-                Text("Enable location to estimate which trains you can reach and identify when you’re at a PATCO station.")
-            }
+            .patcoDialog("Enable Location?", isPresented: $model.isShowingLocationPermissionExplanation,
+                         message: "Enable location to estimate which trains you can reach and identify when you’re at a PATCO station.",
+                         confirm: "Enable Location", cancel: "Not Now",
+                         onCancel: { model.hasSeenLocationPermissionExplanation = true }, action: {
+                model.hasSeenLocationPermissionExplanation = true
+                model.requestLocationAccess()
+            })
     }
 
 }
@@ -200,10 +218,11 @@ private struct RequiredUpgradeView: View {
                     : URL(string: "https://apps.apple.com/app/id6807586066")!
                 openURL(url) { accepted in openFailed = !accepted }
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(PATCOPrimaryButtonStyle())
             .accessibilityIdentifier("upgrade.update")
             Button("Check Again") { Task { await controller.check() } }
-                .disabled(controller.isChecking)
+                .buttonStyle(PATCOToolbarButtonStyle())
+            .disabled(controller.isChecking)
                 .accessibilityIdentifier("upgrade.checkAgain")
             if controller.isChecking { ProgressView() }
             if openFailed {
@@ -213,8 +232,10 @@ private struct RequiredUpgradeView: View {
             }
         }
         .padding(24)
+        .patcoBrandedPanel()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(.systemBackground))
+        .background(PATCOHomeBackground())
+        .environment(\.colorScheme, .light)
     }
 }
 
