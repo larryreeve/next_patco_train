@@ -6,7 +6,7 @@ Next PATCO Train does not automatically send your location or trip history to th
 
 ## Optional feedback
 
-If you choose Send Feedback, your message, feedback type, app version, and iOS version are sent to the developer through Formspree, which processes and delivers submissions under its [privacy policy](https://formspree.io/legal/privacy-policy/).
+If you choose Send Feedback, your message, feedback type, app version, and iOS version are sent to the developer.
 
 The app does not attach your device location or trip history to feedback submissions. Avoid including personal or sensitive information in your message.
 
