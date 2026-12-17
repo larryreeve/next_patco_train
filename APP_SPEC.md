@@ -65,7 +65,7 @@ Release status:
 
 - In 1.5, only directly observed stations receive stop-list/map checkmarks. A later Bluetooth or GPS detection never backfills earlier stops. Direct Bluetooth detections use teal checkmark circles without a separate Bluetooth label and remain scoped to the tracked session. With gaps or Bluetooth proximity marks, the count says `stops not detected`, not an inferred remaining count. Previously saved inferred Bluetooth departures are ignored. ETA calculations remain separate from stop marking.
 
-- The current TestFlight candidate is 1.5.0 (251) on `version-1.5`, uploaded December 17, 2026. This is not a public release. Pass `CURRENT_PROJECT_VERSION=251` when reproducing the archive; the project defaults are not the distribution build number.
+- Apple approved version 1.5 as reported by the app owner. The release baseline is `1.5.0 (251)` on `version-1.5`, tagged `v1.5.0`. Build 251 was uploaded December 17, 2026. Approval does not confirm public availability. Pass `CURRENT_PROJECT_VERSION=251` when reproducing the archive; the project defaults are not the distribution build number.
 - Build 247 passed 345 regression and 70 simulator UI tests. The optional raw Bluetooth survey replay was skipped. Builds 248-251 were archived and uploaded without subsequent tests. Repeat regression, UI and physical-device checks before release, including offline widgets, background tracking, false positives and Franklin Square in both directions.
 - The bundled PATCO GTFS feed is version 23 (November 30, 2026 through December 31, 2027), 14 stations and 641 trips. The app and widget bundle the same generated JSON. Special schedules remain separately verified.
 - Bluetooth is optional. Only explicit tracking may trigger the initial permission prompt. Restored sessions and surveys do not request it. A denied user can enable access in Settings. A Live Activity is not required. See Trip Tracking Guidance for observation, learning and promotion rules.
@@ -79,8 +79,8 @@ Release status:
 
 Current marketing version:
 
-- `1.4.0` on the development branch; the current App Store release remains `1.3`.
-- Show the marketing version in the Information sheet as `Version 1.4.0`; do not expose the internal build number in that label.
+- `1.5.0` on the approved release branch `version-1.5`.
+- Show the marketing version from the app bundle in the Information sheet without the internal build number.
 
 Main screen title:
 
