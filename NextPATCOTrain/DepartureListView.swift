@@ -156,12 +156,6 @@ struct DepartureRow: View {
         }
 
         if let catchStatus {
-            if catchStatus.isLikelyToCatch && !isPrimaryLikelyDeparture {
-                Text(guidanceText(for: catchStatus))
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(Color.patcoSurfaceText.opacity(0.68))
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
             Label {
                 Text(guidanceText(for: catchStatus))
             } icon: {
@@ -177,7 +171,6 @@ struct DepartureRow: View {
             .padding(.vertical, isPrimaryLikelyDeparture ? 6 : 3)
             .background(catchStatus.backgroundColor, in: Capsule())
             .accessibilityLabel(guidanceText(for: catchStatus))
-            }
         }
 
         if let adjustment = departure.scheduleAdjustment {
