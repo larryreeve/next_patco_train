@@ -69,7 +69,7 @@ struct AlertRow: View {
 
     private var alertTitle: some View {
         Text(alert.title)
-            .font(.footnote.weight(.medium))
+            .font(.callout.weight(.medium))
             .foregroundStyle(.white)
             .lineLimit(lineLimit)
             .multilineTextAlignment(.leading)

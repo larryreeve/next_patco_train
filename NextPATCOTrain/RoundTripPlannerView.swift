@@ -32,31 +32,35 @@ struct RoundTripPlannerView: View {
     var body: some View {
         NavigationStack {
             ScrollViewReader { scroll in
-            Form {
-                if let outbound {
-                    selectedLeg("Outbound", train: outbound, warning: outboundWarning,
-                                changeTitle: "Change outbound") {
-                        replacingOutbound = true
-                        resetSearch()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    if let outbound {
+                        selectedLeg("Outbound", train: outbound, warning: outboundWarning,
+                                    changeTitle: "Change outbound") {
+                            replacingOutbound = true
+                            resetSearch()
+                        }
+                    } else {
+                        PlanningPanel("Route") {
+                            stationPicker("From", selection: $originID, excluding: destinationID)
+                            Divider()
+                            stationPicker("To", selection: $destinationID, excluding: originID)
+                        }
                     }
-                } else {
-                    PATCOBrandedSection("Route") {
-                        stationPicker("From", selection: $originID, excluding: destinationID)
-                        stationPicker("To", selection: $destinationID, excluding: originID)
-                    }
-                }
 
-                if let inbound, !replacingOutbound {
-                    selectedLeg("Return", train: inbound, warning: returnWarning,
-                                changeTitle: "Change return") {
-                        self.inbound = nil
-                        returnWarning = nil
-                        resetSearch()
+                    if let inbound, !replacingOutbound {
+                        selectedLeg("Return", train: inbound, warning: returnWarning,
+                                    changeTitle: "Change return") {
+                            self.inbound = nil
+                            returnWarning = nil
+                            resetSearch()
+                        }
+                    } else {
+                        searchControls
+                        searchResults
                     }
-                } else {
-                    searchControls
-                    searchResults
                 }
+                .padding(.vertical, 16)
             }
             .patcoSheetSurface()
             .onChange(of: searched) {
@@ -85,7 +89,7 @@ struct RoundTripPlannerView: View {
         }
         .tint(Color.patcoWine)
         .environment(\.colorScheme, .light)
-        .presentationBackground(Color.patcoWine)
+        .presentationBackground(Color.patcoHeader)
         .presentationDetents([.large])
         .onChange(of: originID) { resetSearch() }
         .onChange(of: destinationID) { resetSearch() }
@@ -98,7 +102,7 @@ struct RoundTripPlannerView: View {
         let outbound = previousLeg
         let earliestDay = calendar.startOfDay(for: max(Date(), outbound?.arrivalDate ?? .distantPast))
         let date = isReturn ? $returnAfter : $outboundAfter
-        PATCOBrandedSection(isReturn ? "Step 2 of 2: Return train" : "Step 1 of 2: Outbound train") {
+        PlanningPanel(isReturn ? "Step 2 of 2: Return train" : "Step 1 of 2: Outbound train") {
             if needsNewReturn && isReturn {
                 Text("Your previous return leaves too early. Choose a new return train.")
                     .font(.subheadline)
@@ -106,11 +110,12 @@ struct RoundTripPlannerView: View {
             if let outbound { routeLine(from: outbound.destination, to: outbound.origin) }
             if earliestDay <= lastDay, (outbound?.arrivalDate ?? .distantPast) < latestSearchTime {
                 DatePicker("Date", selection: date, in: earliestDay...latestSearchTime, displayedComponents: .date)
+                Divider()
                 DatePicker("Trains after", selection: date, displayedComponents: .hourAndMinute)
                 if let outbound, returnAfter <= outbound.arrivalDate {
                     Text("Choose a return time after your \(PATCOClock.timeText(outbound.arrivalDate)) arrival.")
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.patcoCharcoal.opacity(0.8))
                 }
                 Button(isReturn ? "Find return trains" : "Find outbound trains", action: search)
                     .buttonStyle(PATCOPrimaryButtonStyle())
@@ -126,10 +131,10 @@ struct RoundTripPlannerView: View {
 
     @ViewBuilder private var searchResults: some View {
         if searching {
-            PATCOBrandedSection { ProgressView("Checking schedules…") }
+            PlanningPanel { ProgressView("Checking schedules…") }
         }
         if searched {
-            PATCOBrandedSection(isReturn ? "Choose a return train" : "Choose an outbound train") {
+            PlanningPanel(isReturn ? "Choose a return train" : "Choose an outbound train") {
                 if let searchWarning {
                     Text(searchWarning).font(.footnote).foregroundStyle(Color.patcoWine)
                 }
@@ -147,9 +152,9 @@ struct RoundTripPlannerView: View {
                             HStack(spacing: 8) {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text("\(PATCOClock.timeText(option.departureDate)) → \(arrivalTime(option))")
-                                        .font(.headline.monospacedDigit())
+                                        .planningTime()
                                     if option.isSpecialSchedule {
-                                        Text("Special schedule").font(.caption).foregroundStyle(.secondary)
+                                        Text("Special schedule").patcoMenuDescription()
                                     }
                                 }
                                 Spacer(minLength: 0)
@@ -157,9 +162,11 @@ struct RoundTripPlannerView: View {
                                     .font(.footnote.weight(.semibold))
                                     .accessibilityHidden(true)
                             }
+                            .frame(minHeight: 44)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .overlay(alignment: .bottom) { Divider() }
                         .accessibilityIdentifier(isReturn ? "roundTrip.returnOption" : "roundTrip.outboundOption")
                     }
                     }
@@ -171,29 +178,28 @@ struct RoundTripPlannerView: View {
 
     private func stationPicker(_ label: String, selection: Binding<Station.ID?>,
                                excluding other: Station.ID?) -> some View {
-        Picker(label, selection: selection) {
-            Text("Choose station").tag(nil as Station.ID?)
-            ForEach(schedule.store.stations.filter { $0.id != other }) { station in
-                Text(station.name).tag(Optional(station.id))
-            }
-        }
+        PlanningStationPicker(title: label, selection: selection,
+                              stations: schedule.store.stations, excluding: other)
     }
 
     private func selectedLeg(_ title: String, train: Departure, warning: String?,
                              changeTitle: String, change: @escaping () -> Void) -> some View {
-        PATCOBrandedSection(title) {
+        PlanningPanel(title, symbol: title == "Outbound" ? "arrow.right" : "arrow.left") {
             VStack(alignment: .leading, spacing: 8) {
                 routeLine(from: train.origin, to: train.destination)
                 trainTimes(train)
                 if let warning { Text(warning).font(.footnote).foregroundStyle(Color.patcoWine) }
             }
+            Divider()
             if inbound != nil {
                 Button("View departure") { openDeparture(train) }
-                    .buttonStyle(PATCOPrimaryButtonStyle())
+                    .buttonStyle(PATCOSecondaryButtonStyle())
                 .accessibilityLabel("View \(title.lowercased()) departure")
                 .accessibilityIdentifier("roundTrip.view\(title)")
             }
-            if !replacingOutbound { Button(changeTitle, action: change) }
+            if !replacingOutbound {
+                Button(changeTitle, action: change).frame(minHeight: 44)
+            }
         }
     }
 
@@ -206,18 +212,17 @@ struct RoundTripPlannerView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(train.departureDate, format: Date.FormatStyle(timeZone: calendar.timeZone)
                 .weekday(.abbreviated).month(.abbreviated).day())
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .patcoMenuDescription()
             LabeledContent("Scheduled departure") {
                 Text(PATCOClock.timeText(train.departureDate))
-                    .monospacedDigit().fontWeight(.semibold).foregroundStyle(.primary)
+                    .planningTime()
             }
             LabeledContent("Scheduled arrival") {
                 Text(arrivalTime(train))
-                    .monospacedDigit().fontWeight(.semibold).foregroundStyle(.primary)
+                    .planningTime()
             }
             if train.isSpecialSchedule {
-                Text("Special schedule").font(.caption).foregroundStyle(.secondary)
+                Text("Special schedule").patcoMenuDescription()
             }
         }
         .accessibilityElement(children: .combine)
@@ -225,7 +230,7 @@ struct RoundTripPlannerView: View {
 
     private func routeLine(from origin: Station, to destination: Station) -> some View {
         Text("\(origin.name) → \(destination.name)")
-            .font(.subheadline.weight(.semibold))
+            .font(.callout.weight(.semibold))
             .accessibilityLabel("\(origin.name) to \(destination.name)")
     }
 

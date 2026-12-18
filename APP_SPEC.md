@@ -79,7 +79,8 @@ Release status:
 
 Current marketing version:
 
-- Development starts at `1.6.0 (252)` on `version-1.6` for the app and widget. This is not an uploaded build. Preserve the approved 1.5 baseline on `version-1.5` and `v1.5.0`.
+- Current TestFlight upload: `1.6.0 (264)` on `version-1.6`, December 18, 2026. The app and widget use the same build number. No test suite was run for this upload. Preserve the approved 1.5 baseline on `version-1.5` and `v1.5.0`.
+- Distribution uses an internal TestFlight group. Upload success does not confirm tester access. After processing, verify group assignment and add the build manually if automatic distribution did not assign it. Report upload, processing and group availability separately.
 - Show the marketing version from the app bundle in the Information sheet without the internal build number.
 
 Main screen title:
@@ -93,6 +94,14 @@ Main screen title:
 Widget display name:
 
 - `Next PATCO Train`
+
+## Version 1.6 Rider Experience
+
+- Use shared wine and cream styling, white content rows, consistent section headings and teal reachable-train guidance. Keep the route selector and planning controls readable at larger text sizes. These presentation changes do not relax GPS or Bluetooth confidence requirements.
+- Information starts with About and station information, followed by Official resources, Help (including Siri), Feedback (review before feedback), Travel information and App information.
+- All 14 stations use the same native guide from Information, route maps and departure details. Include an expandable map, address, Apple Maps directions and official station link. Bundle summaries, accessibility features, bike facilities, parking and available connections and nearby places locally. Do not imply live elevator status.
+- For the seven stations with PATCO parking, prioritize rates, payment and limits over lot identifiers. Link to the official lot diagram. For Ashland N1 defer to posted signs. Otherwise state when there is no PATCO parking. Keep official station links, parking maps and PDFs in the in-app browser. Closing returns to the guide.
+- Home Screen: use a cream timetable, align next-day arrival and departure times, emphasize the recommended train and distinguish the leave-by time from the estimate timestamp. Lock Screen: omit inline clock and minus symbols to leave room for three scheduled departures.
 
 ## Version 1.5 Rider Experience
 
@@ -281,7 +290,7 @@ Reachability status labels:
 
 Use concise badges:
 
-- Green for reachable
+- Teal for reachable
 - Gold/yellow for tight
 - Red/pink for may-miss or too-late states
 
@@ -336,7 +345,7 @@ Include:
 - Scheduled stops section:
   - Title format: `[n] stops` (or `1 stop`)
   - Do not include the starting station
-- Each scheduled stop links to that station's official PATCO information URL from the GTFS feed and opens it in an in-app web view.
+- Each scheduled stop opens its native station guide. The guide uses the GTFS station URL for its official PATCO link.
 - Route map above scheduled stops, expanded by default and not collapsible.
 - Route map title: `Route map`
 - Use a gold circular train marker for the origin, small white circles with wine outlines for intermediate stops, and a wine circular flag marker for the destination. Pad the map framing so endpoint markers are not crowded against its edges.
@@ -696,14 +705,20 @@ Important visual details:
 
 ### Screenshot Set and Order
 
-Create fresh screenshots from the current release build. The recommended upload order is:
+Use `AppStoreData/Version-1.6.0` for metadata and both screenshot sizes (including `iPhone-Large`). Keep this order:
 
-1. Main departure list showing upcoming trains and reachability guidance.
-2. At Station experience showing the detected station and the option to view departures from that station.
-3. Departure Details showing the route, scheduled departure and arrival, fares, accessibility, and route stops.
-4. Medium Home Screen widget showing the saved route and upcoming scheduled departures.
-5. Lock Screen Live Activity showing the selected scheduled departure and arrival.
-6. Lock Screen widget showing the next three scheduled departures.
+1. Know when to leave
+2. Home Screen widget
+3. Departure Details
+4. Follow your trip
+5. Lock Screen widget
+6. Lock Screen departure display
+7. Plan your trip
+8. Arrive by
+9. Plan a round trip
+10. Safety
+
+The product page header (3840 x 1646) compares three trains under "Know which train to catch". Search results (3840 x 2560) highlight leave-by guidance under "Leave on time. Catch your train." Retain the Creative-Assets photo credit and adaptation notice. Store listing updates are separate from TestFlight uploads.
 
 Use numbered filename prefixes such as `01-`, `02-`, `03-`, `04-`, and `05-` to preserve the intended upload order. Do not display sequence numbers within the screenshot artwork itself.
 

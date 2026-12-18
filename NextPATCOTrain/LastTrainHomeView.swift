@@ -183,90 +183,82 @@ struct LastTrainHomeView: View {
         let overnightDepartures = verifiedService?.lastBeforeBreak == nil
             ? verifiedService?.upcomingOvernightDepartures(at: now) ?? [] : []
         NavigationStack {
-            Form {
-                PATCOBrandedSection("Evening") {
-                    let first = calendar.startOfDay(for: tonight)
-                    let feedEnd = schedule.store.scheduleFeedEndDate ?? first
-                    let lastEvening = calendar.date(byAdding: .day, value: -1, to: feedEnd) ?? first
-                    let lastDay = max(first, calendar.startOfDay(for: min(lastEvening, schedule.lastSelectableScheduleDate)))
-                    DatePicker(evening == tonight ? "Tonight" : "Date", selection: Binding(
-                        get: { calendar.startOfDay(for: evening) },
-                        set: { date in
-                            selectedEvening = calendar.date(bySettingHour: 18, minute: 0, second: 0, of: date)
-                        }
-                    ), in: first...lastDay, displayedComponents: .date)
-                    .environment(\.timeZone, calendar.timeZone)
-                    .accessibilityIdentifier("lastTrain.date")
-                }
-                if let verifiedService, overnightDepartures.isEmpty {
-                    serviceSummary(verifiedService)
-                }
-                if let last = verifiedService?.lastBeforeBreak, last.departureDate > now {
-                    PATCOBrandedSection {
-                        DisclosureGroup(isExpanded: $showsReminderOptions) {
-                            reminderOptions(for: last)
-                        } label: {
-                            Label("Leave-by reminder", systemImage: "bell")
-                        }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    PlanningPanel("Evening") {
+                        let first = calendar.startOfDay(for: tonight)
+                        let feedEnd = schedule.store.scheduleFeedEndDate ?? first
+                        let lastEvening = calendar.date(byAdding: .day, value: -1, to: feedEnd) ?? first
+                        let lastDay = max(first, calendar.startOfDay(for: min(lastEvening, schedule.lastSelectableScheduleDate)))
+                        DatePicker(evening == tonight ? "Tonight" : "Date", selection: Binding(
+                            get: { calendar.startOfDay(for: evening) },
+                            set: { date in
+                                selectedEvening = calendar.date(bySettingHour: 18, minute: 0, second: 0, of: date)
+                            }
+                        ), in: first...lastDay, displayedComponents: .date)
+                        .environment(\.timeZone, calendar.timeZone)
+                        .accessibilityIdentifier("lastTrain.date")
                     }
-                }
-
-                PATCOBrandedSection("Route") {
-                    Picker("From", selection: $originID) {
-                        Text("Choose station").tag(nil as Station.ID?)
-                        ForEach(schedule.store.stations.filter { $0.id != destinationID }) {
-                            Text($0.name).tag(Optional($0.id))
+                    if let verifiedService, overnightDepartures.isEmpty {
+                        serviceSummary(verifiedService)
+                    }
+                    if let last = verifiedService?.lastBeforeBreak, last.departureDate > now {
+                        PlanningPanel {
+                            DisclosureGroup(isExpanded: $showsReminderOptions) {
+                                reminderOptions(for: last)
+                            } label: {
+                                Label("Leave-by reminder", systemImage: "bell")
+                            }
                         }
                     }
-                    .accessibilityIdentifier("lastTrain.from")
-                    Picker("To", selection: $destinationID) {
-                        Text("Choose station").tag(nil as Station.ID?)
-                        ForEach(schedule.store.stations.filter { $0.id != originID }) {
-                            Text($0.name).tag(Optional($0.id))
+                    PlanningPanel("Route") {
+                        PlanningStationPicker(title: "From", selection: $originID,
+                                              stations: schedule.store.stations, excluding: destinationID)
+                            .accessibilityIdentifier("lastTrain.from")
+                        Divider()
+                        PlanningStationPicker(title: "To", selection: $destinationID,
+                                              stations: schedule.store.stations, excluding: originID)
+                            .accessibilityIdentifier("lastTrain.to")
+                        Divider()
+                        Button {
+                            swap(&originID, &destinationID)
+                        } label: { Label("Reverse this trip", systemImage: "arrow.left.arrow.right").fontWeight(.semibold) }
+                        .frame(minHeight: 44)
+                        .accessibilityIdentifier("lastTrain.reverse")
+                        .disabled(originID == nil || destinationID == nil || originID == destinationID)
+                    }
+                    if !overnightDepartures.isEmpty {
+                        overnightDepartureSections(overnightDepartures)
+                    }
+                    if origin == nil || destination == nil || originID == destinationID {
+                        PlanningPanel { Text("Choose different boarding and destination stations.") }
+                    } else if checking {
+                        PlanningPanel { ProgressView("Checking overnight service...") }
+                    } else if checkFailed {
+                        PlanningPanel {
+                            Text("Could not verify special schedules for this evening. Last-train reminders are unavailable until the check succeeds.")
+                            Button("Retry") { reloadID = UUID() }
+                                .buttonStyle(PATCOPrimaryButtonStyle())
+                        }
+                    } else if verifiedService == nil {
+                        PlanningPanel {
+                            Text("The timetable is incomplete or unconfirmed for this evening and the following morning.")
+                            Link("Check PATCO's schedules", destination: URL(string: "https://www.ridepatco.org/schedules/schedules.asp")!)
                         }
                     }
-                    .accessibilityIdentifier("lastTrain.to")
-                    Button {
-                        swap(&originID, &destinationID)
-                    } label: { Label("Reverse this trip", systemImage: "arrow.left.arrow.right").fontWeight(.semibold) }
-                    .accessibilityIdentifier("lastTrain.reverse")
-                    .disabled(originID == nil || destinationID == nil || originID == destinationID)
-                }
-
-                if !overnightDepartures.isEmpty {
-                    overnightDepartureSections(overnightDepartures)
-                }
-
-                if origin == nil || destination == nil || originID == destinationID {
-                    PATCOBrandedSection { Text("Choose different boarding and destination stations.") }
-                } else if checking {
-                    PATCOBrandedSection { ProgressView("Checking overnight service...") }
-                } else if checkFailed {
-                    PATCOBrandedSection {
-                        Text("Could not verify special schedules for this evening. Last-train reminders are unavailable until the check succeeds.")
-                        Button("Retry") { reloadID = UUID() }
-                            .buttonStyle(PATCOPrimaryButtonStyle())
+                    if let plan = reminder.plan, plan.departureDate > now {
+                        PlanningPanel("Saved reminder") {
+                            Text("\(schedule.store.station(for: plan.originID)?.name ?? plan.originID) to \(schedule.store.station(for: plan.destinationID)?.name ?? plan.destinationID)")
+                            Text("Leave by \(PATCOClock.accessibleTimeText(plan.reminderDate, now: now))")
+                            Button("Remove reminder", role: .destructive) { reminder.cancel(); reminder.message = nil }
+                                .disabled(reminder.isSaving)
+                        }
                     }
-                } else if verifiedService == nil {
-                    PATCOBrandedSection {
-                        Text("The timetable is incomplete or unconfirmed for this evening and the following morning.")
-                        Link("Check PATCO's schedules", destination: URL(string: "https://www.ridepatco.org/schedules/schedules.asp")!)
+                    if let message = reminder.message {
+                        PlanningPanel { Text(message).font(.footnote) }
                     }
                 }
-
-                if let plan = reminder.plan, plan.departureDate > now {
-                    PATCOBrandedSection("Saved reminder") {
-                        Text("\(schedule.store.station(for: plan.originID)?.name ?? plan.originID) to \(schedule.store.station(for: plan.destinationID)?.name ?? plan.destinationID)")
-                        Text("Leave by \(PATCOClock.accessibleTimeText(plan.reminderDate, now: now))")
-                        Button("Remove reminder", role: .destructive) { reminder.cancel(); reminder.message = nil }
-                            .disabled(reminder.isSaving)
-                    }
-                }
-                if let message = reminder.message {
-                    PATCOBrandedSection { Text(message).font(.footnote) }
-                }
-
-
+                .padding(.vertical, 16)
             }
             .patcoSheetSurface()
             .navigationTitle("Late-night trains")
@@ -290,22 +282,21 @@ struct LastTrainHomeView: View {
         }
         .tint(Color.patcoWine)
         .environment(\.colorScheme, .light)
-        .presentationBackground(Color.patcoWine)
+        .presentationBackground(Color.patcoHeader)
     }
 
     @ViewBuilder private func serviceSummary(_ service: NightServicePlan) -> some View {
         if let last = service.lastBeforeBreak, let resumes = service.resumesAt {
-            PATCOBrandedSection("Last train before the overnight break") {
+            PlanningPanel("Last train before the overnight break") {
                 departureLink(last) {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("\(last.origin.name) → \(last.destination.name)")
                         .font(.headline)
                     Text(last.departureDate, format: Date.FormatStyle(timeZone: PATCOClock.calendar.timeZone)
                         .weekday(.wide).month(.abbreviated).day())
-                        .font(.subheadline).foregroundStyle(.secondary)
+                        .patcoMenuDescription()
                     Text(PATCOClock.timeText(last.departureDate))
-                        .font(.title.bold()).monospacedDigit()
-                        .foregroundStyle(Color.patcoWine)
+                        .font(.title.bold().monospacedDigit()).foregroundStyle(Color.patcoWine)
                         .accessibilityLabel("Scheduled departure \(PATCOClock.timeText(last.departureDate))")
                         .accessibilityIdentifier("lastTrain.departure")
                     if last.departureDate <= now {
@@ -315,13 +306,18 @@ struct LastTrainHomeView: View {
                 }
                 }
                 .accessibilityIdentifier("lastTrain.lastOption")
-                LabeledContent("Scheduled arrival",
-                    value: PATCOClock.timeText(last.arrivalDate, relativeTo: last.departureDate))
-                LabeledContent("Next departure after break",
-                    value: PATCOClock.accessibleTimeText(resumes, now: now))
+                Divider()
+                LabeledContent("Scheduled arrival") {
+                    Text(PATCOClock.timeText(last.arrivalDate, relativeTo: last.departureDate)).planningTime()
+                }
+                Divider()
+                VStack(alignment: .leading, spacing: 4) {
+                        Text("Next departure after break")
+                    Text(PATCOClock.accessibleTimeText(resumes, now: now)).planningTime()
+                }
             }
         } else {
-            PATCOBrandedSection {
+            PlanningPanel {
                 Text("No upcoming departures found in this overnight window.")
                 Link("PATCO schedules", destination: URL(string: "https://www.ridepatco.org/schedules/schedules.asp")!)
             }
@@ -333,12 +329,21 @@ struct LastTrainHomeView: View {
         let groups = Dictionary(grouping: departures) { calendar.startOfDay(for: $0.departureDate) }
         let dates = groups.keys.sorted()
         return ForEach(dates, id: \.self) { date in
-            PATCOBrandedSection {
+            VStack(alignment: .leading, spacing: 4) {
+                if date == dates.first {
+                        Text("Scheduled overnight departures")
+                            .accessibilityIdentifier("lastTrain.overnightSummary")
+                    }
+                    Text(date, format: Date.FormatStyle(timeZone: calendar.timeZone)
+                        .weekday(.wide).month(.abbreviated).day())
+            }
+            .font(.headline).foregroundStyle(.white).padding(.horizontal, 16)
+            PlanningPanel {
                 ForEach(groups[date] ?? []) { departure in
                     departureLink(departure) {
                     HStack {
                         Text(PATCOClock.timeText(departure.departureDate))
-                            .fontWeight(.semibold)
+                            .planningTime()
                         Spacer(minLength: 8)
                         Text("Arrives \(PATCOClock.timeText(departure.arrivalDate, relativeTo: departure.departureDate))")
                             .font(.subheadline)
@@ -347,15 +352,6 @@ struct LastTrainHomeView: View {
                     .accessibilityElement(children: .combine)
                     }
                     .accessibilityIdentifier("lastTrain.overnightDeparture")
-                }
-            } header: {
-                VStack(alignment: .leading, spacing: 4) {
-                    if date == dates.first {
-                        Text("Scheduled overnight departures")
-                            .accessibilityIdentifier("lastTrain.overnightSummary")
-                    }
-                    Text(date, format: Date.FormatStyle(timeZone: calendar.timeZone)
-                        .weekday(.wide).month(.abbreviated).day())
                 }
             }
         }

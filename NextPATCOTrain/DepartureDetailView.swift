@@ -193,7 +193,7 @@ struct TripDetailView: View {
                 .padding(.horizontal, 22)
                 .padding(.top, 18)
                 .padding(.bottom, 12)
-                .background(Color.patcoWine)
+                .background(Color.patcoHeader)
                 .environment(\.colorScheme, .dark)
 
             GeometryReader { viewport in
@@ -209,8 +209,9 @@ struct TripDetailView: View {
                                                onChangeDeparture: { showsDepartureSelection = true })
                             if onBoard { tripMap }
                             if onBoard && !dynamicTypeSize.isAccessibilitySize { tripStops }
-                            VStack(alignment: .leading, spacing: 4) {
+                            VStack(alignment: .leading, spacing: 0) {
                                 Divider()
+                                Text("Trip options").font(.headline).accessibilityAddTraits(.isHeader).padding(.top, 12)
                                 liveActivityControls
                                 Divider()
                                 reminderControls
@@ -221,7 +222,7 @@ struct TripDetailView: View {
                             if !onBoard { tripMap }
                             if !onBoard || dynamicTypeSize.isAccessibilitySize { tripStops }
                         }
-                        .padding(.horizontal, 12)
+                        .padding(.horizontal, 14)
                         .padding(.top, 12)
                         .padding(.bottom, 30)
                         .patcoBrandedPanel()
@@ -251,7 +252,7 @@ struct TripDetailView: View {
             .coordinateSpace(name: "trip.details.viewport")
         }
         .background(PATCOHomeBackground())
-        .presentationBackground(Color.patcoWine)
+        .presentationBackground(Color.patcoHeader)
         .sheet(isPresented: $showsNextTrain) {
             if let nextDeparture {
                 TripDetailView(departure: nextDeparture, stops: detailStops(for: nextDeparture), lineStations: lineStations,
@@ -312,7 +313,7 @@ struct TripDetailView: View {
                     loadingDepartures = false
                 }
             }
-            .presentationBackground(Color.patcoWine)
+            .presentationBackground(Color.patcoHeader)
         }
         .task {
             refreshLiveActivityState()
@@ -371,7 +372,7 @@ struct TripDetailView: View {
                         if active == nil, !initialPlan.canSchedule(at: now) {
                             let mode = SharedReachabilityModeStore.savedMode(originId: departure.origin.id, at: now)
                             Text(kind == .leave && leaveBy == nil ? (mode?.stationTimeUnavailable ?? "Time to station unavailable") : "Reminder time has passed")
-                                .font(.caption)
+                                .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
                         if let active {
@@ -390,7 +391,7 @@ struct TripDetailView: View {
                                 .accessibilityLabel("Reminder at \(PATCOClock.accessibleTimeText(active.fireDate))")
                             if kind == .leave {
                                 Text("Uses the estimated time to the station from when you set the reminder. It won't update automatically.")
-                                    .font(.caption).foregroundStyle(.secondary)
+                                    .patcoMenuDescription()
                             }
                         }
                     }
@@ -403,21 +404,18 @@ struct TripDetailView: View {
         } label: {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Reminders")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Color.patcoCharcoal)
                 if !showsReminders {
                     ForEach(DepartureReminderPlan.Kind.allCases, id: \.self) { kind in
                         if let plan = reminders.active(kind, for: departure) {
                             let name = kind == .leave ? "Leave" : "Departure"
                             Text("\(name) reminder at \(PATCOClock.accessibleTimeText(plan.fireDate))")
-                                .font(.caption)
-                                .foregroundStyle(Color.patcoSurfaceText.opacity(0.72))
+                                .patcoMenuDescription()
                         }
                     }
                 }
             }
-            .frame(minHeight: 44)
         }
+        .disclosureGroupStyle(PATCODisclosureStyle())
     }
 
     private var tripSpeed: some View {
@@ -522,7 +520,7 @@ struct TripDetailView: View {
                 Button(completionButtonTitle, action: onClose)
                     .buttonStyle(PATCOPrimaryButtonStyle())
             } else if presentation.canTrack(at: now) {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 0) {
                     Toggle(isOn: Binding(get: { activeJourney }, set: { enabled in
                         pendingTrackingLayout = TrackingControlLayout(
                             frame: trackingControlLayout.frame, isActive: enabled)
@@ -533,9 +531,10 @@ struct TripDetailView: View {
                         else { Task { await stopTracking() } }
                     })) {
                         Label("Track trip progress", systemImage: "location.fill")
-                            .font(.subheadline)
+                            .patcoMenuTitle()
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                    .frame(minHeight: 54)
                     .accessibilityIdentifier(activeJourney ? "trip.stop" : "trip.start")
                     .tint(Color.patcoAccent)
                     .id("trip.tracking.control")
@@ -547,23 +546,22 @@ struct TripDetailView: View {
                     }
 
                     Divider()
-                        .padding(.vertical, 4)
 
                     Toggle(isOn: Binding(get: { isLiveActivityShowing }, set: { _ in
                         Task { await toggleLiveActivity() }
                     })) {
                         Label("Show departure on Lock Screen", systemImage: "platter.filled.top.and.arrow.up.iphone")
-                            .font(.subheadline)
+                            .patcoMenuTitle()
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                    .frame(minHeight: 54)
                     .tint(Color.patcoAccent)
                     .accessibilityIdentifier("trip.lockScreen")
                     .disabled(!isLiveActivityShowing && !liveActivitiesEnabled)
 
                     if let liveActivityStatusMessage {
                         Text(liveActivityStatusMessage)
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(Color.patcoSurfaceText.opacity(0.66))
+                            .patcoMenuDescription()
                             .multilineTextAlignment(.center)
                             .frame(maxWidth: .infinity, alignment: .center)
                     }

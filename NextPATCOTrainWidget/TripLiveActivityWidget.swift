@@ -9,7 +9,7 @@ struct PATCOTripLiveActivityWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: PATCOTripActivityAttributes.self) { context in
             PATCOTripLiveActivityView(context: context)
-                .activityBackgroundTint(Color.patcoCharcoal)
+                .activityBackgroundTint(Color.patcoHeader)
                 .activitySystemActionForegroundColor(Color.patcoGold)
                 .widgetURL(context.attributes.deepLinkURL)
         } dynamicIsland: { context in
@@ -57,16 +57,16 @@ struct PATCOTripLiveActivityWidget: Widget {
                         .font(.caption.weight(.bold))
                     Text(context.isStale && ScheduledTripExpiration.hasExpired(arrivalDate: context.state.arrivalDate) ? "Ended" : shortTimeText(context.state.departureDate))
                         .font(.caption2.monospacedDigit().weight(.bold))
-                        .minimumScaleFactor(0.65)
+                        .minimumScaleFactor(0.8)
                 }
                 .foregroundStyle(Color.patcoGold)
             } compactTrailing: {
                 EmptyView()
             } minimal: {
                 Text(context.isStale && ScheduledTripExpiration.hasExpired(arrivalDate: context.state.arrivalDate) ? "Ended" : shortTimeText(context.state.departureDate))
-                    .font(.system(size: 9, weight: .bold, design: .rounded))
+                    .font(.system(size: 11, weight: .bold, design: .rounded))
                     .monospacedDigit()
-                    .minimumScaleFactor(0.65)
+                    .minimumScaleFactor(0.8)
                 .foregroundStyle(Color.patcoGold)
             }
             .widgetURL(context.attributes.deepLinkURL)

@@ -49,22 +49,21 @@ struct FeedbackView: View {
                                     ForEach(["App", "Home Screen widget", "Lock Screen widget", "Live Activity"], id: \.self) { Text($0) }
                                 }
                                 Text("What happened, what did you expect, and approximately when?")
-                                    .font(.footnote).foregroundStyle(.secondary)
+                                    .patcoMenuDescription()
                             }
                             TextField("Your feedback", text: messageBinding,
                                       prompt: Text("Share your feedback.").foregroundColor(.secondary), axis: .vertical)
                                 .lineLimit(isProblem ? 12...24 : 6...12)
                                 .accessibilityLabel("Your feedback")
                                 .accessibilityIdentifier("feedback.message")
-                            Text("\(currentMessage.count) / 3,000 characters").font(.footnote).foregroundStyle(.secondary)
+                            Text("\(currentMessage.count) / 3,000 characters").patcoMenuDescription()
                         } header: {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("What could work better?")
                                     .font(.headline)
-                                    .foregroundStyle(Color.patcoGold)
-                                Text("Share a suggestion or report a problem.")
-                                    .font(.subheadline)
                                     .foregroundStyle(.white)
+                                Text("Share a suggestion or report a problem.")
+                                    .patcoMenuDescription(color: .white.opacity(0.86))
                             }
                             .fixedSize(horizontal: false, vertical: true)
                         }
@@ -75,6 +74,7 @@ struct FeedbackView: View {
                                         .lineLimit(6...12)
                                         .font(.footnote.monospaced())
                                 }
+                                .disclosureGroupStyle(PATCODisclosureStyle())
                                 if diagnostics.count > 20000 {
                                     Text("Please keep diagnostics under 20,000 characters.").foregroundStyle(.red)
                                 }
@@ -148,7 +148,7 @@ struct FeedbackView: View {
         }
         .tint(Color.patcoWine)
         .environment(\.colorScheme, .light)
-        .presentationBackground(Color.patcoWine)
+        .presentationBackground(Color.patcoHeader)
     }
 
     @MainActor private func submit() async {

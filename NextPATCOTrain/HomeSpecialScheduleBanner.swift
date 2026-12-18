@@ -87,10 +87,10 @@ struct HomeSpecialScheduleBanner: View {
             .padding(.horizontal, 10)
             .padding(.vertical, schedule.hasUnconfirmedTimes ? 8 : 0)
             .frame(minHeight: 44)
-            .background(Color.patcoGold.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+            .background(Color.patcoAlertBackground, in: RoundedRectangle(cornerRadius: 8))
             .overlay(
                 RoundedRectangle(cornerRadius: 8)
-                    .strokeBorder(Color.patcoGold.opacity(0.45), lineWidth: 1)
+                    .strokeBorder(Color.white.opacity(0.2), lineWidth: 1)
             )
             .contentShape(Rectangle())
         }

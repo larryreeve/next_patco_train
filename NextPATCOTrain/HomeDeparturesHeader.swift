@@ -36,7 +36,7 @@ struct HomeDeparturesHeader: View {
 
                     if scheduleFeedLastCheckedAt == nil {
                         Text("Using bundled schedule")
-                        .font(.caption2.weight(.medium))
+                        .patcoMenuDescription()
                         .foregroundStyle(Color.patcoSurfaceText.opacity(0.52))
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.leading, 2)
@@ -53,7 +53,7 @@ struct HomeDeparturesHeader: View {
     var travelGuidance: some View {
         if allowsTravelGuidance, isAtDepartureStation, let stationName {
             Label("You’re at \(stationName) station", systemImage: "checkmark.circle.fill")
-                .font(.caption.weight(.semibold))
+                .font(.callout.weight(.semibold))
                 .foregroundStyle(Color(red: 0.05, green: 0.38, blue: 0.20))
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -66,14 +66,14 @@ struct HomeDeparturesHeader: View {
             let details = Group {
                 if let detail = reachabilityGuidance.detail {
                     Text(detail)
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(Color.patcoSurfaceText.opacity(0.74))
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Color.patcoSurfaceText.opacity(0.86))
                 }
                 if let locationTimestamp, let locationFreshness,
                    Date().timeIntervalSince(locationTimestamp) > 2 * 60 {
                     Text(locationFreshness)
-                        .font(.caption2)
-                        .foregroundStyle(Color.patcoSurfaceText.opacity(0.52))
+                        .patcoMenuDescription()
+                        .foregroundStyle(Color.patcoSurfaceText.opacity(0.72))
                 }
             }
 
@@ -91,15 +91,15 @@ struct HomeDeparturesHeader: View {
                         }
                         details
                     }
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(Color.patcoSurfaceText.opacity(0.74))
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Color.patcoSurfaceText.opacity(0.86))
                 }
                 .fixedSize(horizontal: true, vertical: false)
                 VStack(alignment: .leading, spacing: 2) {
                     controls
                     Text(reachabilityGuidance.title)
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(Color.patcoSurfaceText.opacity(0.74))
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Color.patcoSurfaceText.opacity(0.86))
                         .fixedSize(horizontal: false, vertical: true)
                     details
                 }
@@ -112,7 +112,7 @@ struct HomeDeparturesHeader: View {
     private var departuresHeading: some View {
         Text(futureScheduleDateLabel.map { "Departures for \($0)" } ?? "Scheduled Departures")
             .font(.headline.weight(.semibold))
-            .foregroundStyle(Color.patcoSurfaceText)
+            .foregroundStyle(Color.patcoCharcoal)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityAddTraits(.isHeader)
             .accessibilityIdentifier("departures.heading")
@@ -150,7 +150,7 @@ struct HomeDeparturesHeader: View {
 
     private func departureActionLabel(image: String, title: String) -> some View {
         Image(systemName: image)
-            .font(.system(size: 17, weight: .semibold))
+            .font(.callout.weight(.semibold))
             .frame(width: 44, height: 44)
             .contentShape(Rectangle())
             .accessibilityLabel(title)

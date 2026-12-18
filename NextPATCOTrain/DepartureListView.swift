@@ -89,7 +89,7 @@ struct DepartureRow: View {
 
             if departure.isRemovedBySpecialSchedule {
                 Label("Departure removed by special schedule", systemImage: "minus.circle")
-                    .font(.caption2.weight(.bold))
+                    .font(.footnote.weight(.bold))
                     .foregroundStyle(Color.patcoAccent)
                     .labelStyle(.titleAndIcon)
                     .fixedSize(horizontal: false, vertical: true)
@@ -97,8 +97,7 @@ struct DepartureRow: View {
             } else {
                 if let skippedStationNote {
                     Text(skippedStationNote)
-                        .font(.caption)
-                        .foregroundStyle(Color.patcoSurfaceText.opacity(0.68))
+                        .patcoMenuDescription()
                 }
                 activeDepartureDetails
             }
@@ -118,8 +117,8 @@ struct DepartureRow: View {
 
     private var arrivalTimeLabel: some View {
         Text("Arrives \(arrivalTimeText)")
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(Color.patcoSurfaceText.opacity(departure.isRemovedBySpecialSchedule ? 0.50 : 0.68))
+            .patcoMenuDescription()
+            .opacity(departure.isRemovedBySpecialSchedule ? 0.65 : 1)
             .strikethrough(departure.isRemovedBySpecialSchedule, color: Color.patcoWine)
             .lineLimit(1)
             .minimumScaleFactor(0.82)
@@ -130,15 +129,12 @@ struct DepartureRow: View {
             if showsCountdown && !departure.isRemovedBySpecialSchedule {
                 Text(minutesUntilText)
                     .font(.headline)
-                    .foregroundStyle(Color.patcoDepartureAccent)
+                    .foregroundStyle(Color.patcoCharcoal)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
             }
             if !departure.isRemovedBySpecialSchedule {
-                Image(systemName: "chevron.right")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(Color.patcoSurfaceText.opacity(0.42))
-                    .accessibilityHidden(true)
+                PATCOMenuIndicator(symbol: "chevron.right")
             }
         }
     }
@@ -147,7 +143,7 @@ struct DepartureRow: View {
     private var activeDepartureDetails: some View {
         if !hidesDayLabel, let departureDayText {
             Text(departureDayText)
-                .font(.caption2.weight(.bold))
+                .font(.footnote.weight(.bold))
                 .foregroundStyle(Color.patcoSurfaceText.opacity(0.68))
                 .lineLimit(1)
                 .padding(.horizontal, 6)
@@ -161,7 +157,7 @@ struct DepartureRow: View {
             } icon: {
                 Image(systemName: catchStatus.systemImage)
             }
-            .font(isPrimaryLikelyDeparture ? .caption.weight(.bold) : .caption2.weight(.bold))
+            .font(isPrimaryLikelyDeparture ? .subheadline.weight(.bold) : .footnote.weight(.bold))
             .foregroundStyle(catchStatus.foregroundColor)
             .labelStyle(.titleAndIcon)
             .lineLimit(2)
@@ -175,7 +171,7 @@ struct DepartureRow: View {
 
         if let adjustment = departure.scheduleAdjustment {
             Label(adjustedFromText(adjustment), systemImage: adjustment.originalDepartureDate == nil ? "plus.circle" : "calendar")
-                .font(.caption2.weight(.semibold))
+                .font(.footnote.weight(.semibold))
                 .foregroundStyle(scheduleChangeAccent)
                 .labelStyle(.titleAndIcon)
                 .lineLimit(2)

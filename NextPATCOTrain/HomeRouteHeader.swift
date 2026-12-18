@@ -31,22 +31,21 @@ struct HomeRouteHeader<LocationControl: View>: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(routeSummary)
                         .font(.title3.weight(.bold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.patcoCharcoal)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
 
                     if let routeDetailSummary {
                         Text(routeDetailSummary)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.white.opacity(0.74))
+                            .patcoMenuDescription()
                             .lineLimit(dynamicTypeSize >= .xxLarge ? 2 : 1)
                             .minimumScaleFactor(0.75)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 Image(systemName: isRouteExpanded ? "chevron.up" : "chevron.down")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white.opacity(0.74))
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Color.patcoWine)
                     .accessibilityHidden(true)
               }
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -79,7 +78,7 @@ struct HomeRouteHeader<LocationControl: View>: View {
                 } label: {
                     Image(systemName: "arrow.left.arrow.right")
                         .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.patcoWine)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
@@ -111,11 +110,7 @@ struct HomeRouteHeader<LocationControl: View>: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 14)
         .padding(.vertical, 6)
-        .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8)
-                .stroke(Color.white.opacity(0.18), lineWidth: 1)
-        )
+        .background(Color.patcoCream, in: RoundedRectangle(cornerRadius: 8))
     }
 
 
@@ -123,12 +118,11 @@ struct HomeRouteHeader<LocationControl: View>: View {
     private func stationPicker(title: String, selection: Station.ID?, field: StationSelection) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(title)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.white.opacity(0.62))
+                .patcoMenuDescription()
 
             HStack(spacing: 6) {
                 Text(stations.first(where: { $0.id == selection })?.name ?? "Select station")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.callout.weight(.semibold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.68)
                     .truncationMode(.tail)
@@ -136,14 +130,14 @@ struct HomeRouteHeader<LocationControl: View>: View {
                 Spacer(minLength: 4)
 
                 Image(systemName: "chevron.up.chevron.down")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(.white.opacity(0.58))
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Color.patcoWine)
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(Color.patcoCharcoal)
             .padding(.horizontal, 11)
             .padding(.vertical, 9)
-            .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
-            .background(Color.black.opacity(0.18), in: RoundedRectangle(cornerRadius: 8))
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .background(Color.white, in: RoundedRectangle(cornerRadius: 8))
             .accessibilityHidden(true)
             .overlay {
                 StableStationMenu(title: title, stations: stations, selection: selection,

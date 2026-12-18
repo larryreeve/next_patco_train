@@ -368,11 +368,6 @@ private struct PATCOLockScreenView: View {
                 ? visibleCatchStatuses[date]?.color ?? .primary
                 : .primary
             text = Text("\(text)\(Text(time))")
-            if visibleCatchStatuses[date] == .tight {
-                text = Text("\(text)\(Image(systemName: "clock"))")
-            } else if visibleCatchStatuses[date] == .likelyMiss {
-                text = Text("\(text)\(Image(systemName: "minus.circle"))")
-            }
         }
         return text
     }

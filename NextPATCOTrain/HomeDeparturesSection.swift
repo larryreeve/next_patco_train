@@ -55,7 +55,7 @@ struct HomeDeparturesSection: View {
                     && model.schedule.store.feed?.isExpired() == false
                 Label(hasSchedule ? "Offline · Showing saved schedule" : "Offline · Schedule updates unavailable",
                       systemImage: "wifi.slash")
-                    .font(.caption.weight(.semibold))
+                    .patcoMenuDescription()
                     .foregroundStyle(Color.patcoSurfaceText)
                     .accessibilityIdentifier("departures.offline")
             }
@@ -63,7 +63,7 @@ struct HomeDeparturesSection: View {
             if let scheduleStatus, canShowScheduleWarning,
                isOffline || warningCheckedDate == selectedDay {
                 Label(scheduleStatus, systemImage: "exclamationmark.triangle")
-                    .font(.caption.weight(.semibold))
+                    .font(.callout.weight(.semibold))
                     .foregroundStyle(Color.patcoSurfaceText)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(8)
@@ -77,8 +77,8 @@ struct HomeDeparturesSection: View {
                 Text(model.schedule.isCheckingFutureSpecialSchedule
                      ? "Checking for a special schedule..."
                      : "Future times may change. Check PATCO before traveling.")
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(Color.patcoSurfaceText.opacity(0.52))
+                    .patcoMenuDescription()
+                    .foregroundStyle(Color.patcoSurfaceText.opacity(0.74))
             }
 
             if model.schedule.isViewingToday && !isOffline {
@@ -87,7 +87,7 @@ struct HomeDeparturesSection: View {
                     if let reachabilityGuidance {
                         if model.route.isUsingTemporaryStationRoute {
                             Label(reachabilityGuidance.title, systemImage: reachabilityGuidance.systemImage)
-                                .font(.caption.weight(.bold))
+                                .font(.callout.weight(.semibold))
                                 .foregroundStyle(Color(red: 0.05, green: 0.38, blue: 0.20))
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 8)
@@ -96,19 +96,19 @@ struct HomeDeparturesSection: View {
                         } else if currentReachabilityMode == nil {
                             VStack(alignment: .leading, spacing: 3) {
                                 Label(reachabilityGuidance.title, systemImage: reachabilityGuidance.systemImage)
-                                    .font(.caption.weight(.semibold))
+                                    .patcoMenuDescription()
                                     .foregroundStyle(Color.patcoSurfaceText.opacity(0.74))
 
                                 if let detail = reachabilityGuidance.detail {
                                     Text(detail)
-                                        .font(.caption.weight(.semibold))
+                                        .patcoMenuDescription()
                                         .foregroundStyle(Color.patcoSurfaceText.opacity(0.74))
                                 }
 
                                 if let reachabilityLocation = model.reachabilityLocation,
                                    Date().timeIntervalSince(reachabilityLocation.timestamp) > 2 * 60 {
                                     Text(model.locationFreshnessText(for: reachabilityLocation.timestamp))
-                                        .font(.caption2)
+                                        .patcoMenuDescription()
                                         .foregroundStyle(Color.patcoSurfaceText.opacity(0.58))
                                 }
                             }
@@ -116,7 +116,7 @@ struct HomeDeparturesSection: View {
                     } else if let reachabilityUnavailableMessage = model.reachability.reachabilityUnavailableMessage(at: now) {
                         VStack(alignment: .leading, spacing: 7) {
                             Label(reachabilityUnavailableMessage, systemImage: "location.slash")
-                                .font(.caption2.weight(.semibold))
+                                .patcoMenuDescription()
                                 .foregroundStyle(Color.patcoSurfaceText.opacity(0.72))
                                 .fixedSize(horizontal: false, vertical: true)
 
@@ -125,7 +125,7 @@ struct HomeDeparturesSection: View {
                                 Button(model.reachability.reachabilityLocationActionTitle) {
                                     model.performReachabilityLocationAction()
                                 }
-                                .font(.caption.weight(.semibold))
+                                .patcoMenuTitle()
                                 .buttonStyle(PATCOSecondaryButtonStyle())
                                 .tint(Color.patcoAccent)
                             }
@@ -181,15 +181,7 @@ struct HomeDeparturesSection: View {
                 departureRows(at: now, schedule: specialScheduleSnapshot)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 16)
-        .background(Color.patcoPanel.opacity(0.95), in: RoundedRectangle(cornerRadius: 8))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8)
-                .stroke(Color.patcoGold.opacity(0.5), lineWidth: 1)
-        )
-        .frame(maxWidth: .infinity, alignment: .top)
+        .patcoSchedulePanel()
         .task(id: warningCheckDate) {
             guard !Task.isCancelled else { return }
             warningCheckedDate = nil
@@ -266,8 +258,8 @@ struct HomeDeparturesSection: View {
                 .fill(Color.patcoSurfaceText.opacity(0.14))
                 .frame(height: 1)
             Text("Later departures")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(Color.patcoSurfaceText.opacity(0.58))
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Color.patcoSurfaceText.opacity(0.76))
                 .lineLimit(1)
             Rectangle()
                 .fill(Color.patcoSurfaceText.opacity(0.14))
@@ -302,7 +294,7 @@ struct HomeDeparturesSection: View {
 
             if let scheduleRecoveryMessage = model.schedule.scheduleRecoveryMessage {
                 Text(scheduleRecoveryMessage)
-                    .font(.caption.weight(.medium))
+                    .patcoMenuDescription()
                     .foregroundStyle(Color.patcoSurfaceText.opacity(0.66))
                     .multilineTextAlignment(.center)
             }

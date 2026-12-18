@@ -98,8 +98,7 @@ struct TripJourneySummary: View {
                             )
                             if let status = presentation.stationListLocationStatus(at: now) {
                                 Label(status, systemImage: "location.slash")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .patcoMenuDescription()
                                     .fixedSize(horizontal: false, vertical: true)
                                     .accessibilityIdentifier("trip.arrival.locationStatus")
                             }
@@ -116,18 +115,17 @@ struct TripJourneySummary: View {
                             HStack(spacing: 12) {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Label("Next train", systemImage: "tram.fill")
-                                        .font(.subheadline.weight(.semibold))
+                                        .patcoMenuTitle()
                                     Text("\(PATCOClock.timeText(nextDeparture.departureDate, relativeTo: departure.departureDate)) → \(PATCOClock.timeText(nextDeparture.arrivalDate, relativeTo: departure.departureDate))")
                                         .font(.subheadline.monospacedDigit())
                                 let difference = Int((nextDeparture.arrivalDate.timeIntervalSince(departure.arrivalDate) / 60).rounded())
                                 Text(difference == 0 ? "Same arrival time" : "Arrives \(abs(difference)) min \(difference > 0 ? "later" : "earlier")")
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
+                                    .patcoMenuDescription()
                                 }
                                 Spacer(minLength: 0)
-                                Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                                PATCOMenuIndicator(symbol: "chevron.right")
                             }
-                            .frame(minHeight: 44)
+                            .frame(minHeight: 54)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -143,8 +141,7 @@ struct TripJourneySummary: View {
 
     private var tripDirectionSummary: some View {
         Text("\(departure.directionLabel) · \(presentation.rideTimeText) ride")
-            .font(.subheadline)
-            .foregroundStyle(Color.patcoSurfaceText.opacity(0.7))
+            .patcoMenuDescription()
             .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -153,7 +150,7 @@ struct TripJourneySummary: View {
             arrivalRow(title: isDeparture ? "Scheduled departure" : "Scheduled arrival",
                        value: value, emphasized: false)
             if let adjustment {
-                Text(adjustment).font(.caption).foregroundStyle(.secondary)
+                Text(adjustment).patcoMenuDescription()
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -201,7 +198,7 @@ struct TripJourneySummary: View {
             Text(value)
                 .font(.title3.weight(.semibold))
                 .monospacedDigit()
-                .foregroundStyle(emphasized ? Color.patcoAccent : Color.patcoSurfaceText)
+                .foregroundStyle(emphasized ? Color.patcoAccent : Color.patcoWine)
                 .fixedSize(horizontal: true, vertical: true)
         }
         .accessibilityElement(children: .combine)
@@ -257,8 +254,8 @@ struct TripJourneySummary: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 arrivalRow(title: title, value: time, emphasized: emphasized)
-                if let adjustment { Text(adjustment).font(.caption).foregroundStyle(Color.patcoAccent) }
-                if let detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
+                if let adjustment { Text(adjustment).font(.footnote).foregroundStyle(Color.patcoAccent) }
+                if let detail { Text(detail).patcoMenuDescription() }
             }
             .padding(.bottom, detail == nil ? 0 : 12)
         }

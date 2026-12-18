@@ -1,0 +1,49 @@
+App Subtitle:
+------------
+Schedules & Leave-By Times
+
+Promotional Text:
+----------------
+Leave on time. Catch your train. Compare upcoming PATCO departures, see when to leave by car or on foot, and find parking and connections at your station.
+
+Description:
+-----------
+Which PATCO train can you catch? Choose your stations and see upcoming departures, scheduled arrivals and when to leave. Compare walking and driving times to the station and see which train you're likely to make.
+
+Save your everyday routes, switch between them with a tap and set how much time you want at the station.
+
+Plan ahead in Trip Planning. Find a train that arrives by your target time, see departures after a chosen time, plan both legs of a round trip, or check late-night service. Choose a future date and view special schedules when available.
+
+Open Departure Details for scheduled times, a route map, and every stop. Set optional reminders for when to leave or when the scheduled departure is approaching. Turn on trip tracking to see estimated progress and arrival in the app. Optional Bluetooth access can help detect station arrivals when location is limited, including underground.
+
+See upcoming departures with Home Screen and Lock Screen widgets. The Home Screen widget can highlight the first train you're likely to catch. Use the separate departure display to keep one train's scheduled departure and arrival on your Lock Screen.
+
+Explore all 14 stations. Check accessibility features, bike racks, nearby destinations and transit connections where available. See which stations offer parking, compare free and paid options, and open official PATCO parking maps. Station guides are available offline. Maps and current service updates may require an internet connection.
+
+Open Information for widget setup and official PATCO resources. The Safety tab provides quick access to call options and guidance for finding help on board or at a station.
+
+Next PATCO Train is an unofficial schedule app and is not affiliated with or endorsed by PATCO or the Delaware River Port Authority. Times are based on published schedules, not live train operations. Catch estimates and trip progress are not guarantees. Check official PATCO sources for service changes.
+
+What's New in This Version:
+--------------------------
+- Explore new guides for all 14 PATCO stations, with addresses, directions, accessibility information and nearby destinations.
+- Check parking fees, payment options and time limits before you drive. Open official lot maps without leaving the app.
+- Spot the recommended train more easily with refreshed departure cards and a redesigned Home Screen widget.
+- See more departure times at a glance on the Lock Screen, with fewer icons competing for space.
+- Find trip planning tools, help and official resources more easily with updated layouts across the app.
+
+Keywords:
+--------
+transit,commute,rail,departure,arrival,Philadelphia,Camden,Lindenwold,South Jersey,widgets,parking
+
+App Review Information - Notes:
+------------------------------
+Next PATCO Train is an unofficial PATCO schedule app; it is not affiliated with or endorsed by PATCO or the Delaware River Port Authority. No account is required. Published schedules are available without location, Bluetooth, or notification permissions.
+
+To review the new station guides, open Information > Station information and tap the chevron beside Ashland. Scroll to Parking and tap View official parking map. Close the map to return to the guide. Get directions opens Apple Maps. Broadway is an example of a station without PATCO parking.
+
+To try planning, choose a route in Departures, open Trip Planning, select Arrive by or Trains after a time, choose a time, and tap Find trains. Departure Details can be opened from the results or the main Departures list. The Safety tab includes phone links for emergency assistance and an App Store link for Look Up Speak Up. No test call is needed.
+
+Location supports nearby stations, walk and drive estimates, and optional trip tracking. The app initiates the Bluetooth permission request when the user enables trip tracking and permission has not been decided. Bluetooth helps detect nearby station signals, including when GPS is limited. The app does not provide live train positions from PATCO, and underground station detection is not guaranteed.
+
+In Departure Details, reminder toggles are off by default. The app requests notification permission when the user confirms their first reminder, if permission has not been decided. A leave-time reminder uses the travel estimate available when it is set. The separate Show departure on Lock Screen toggle opens an optional Live Activity for the selected train's scheduled times; it does not require trip tracking. The Lock Screen widget instead shows upcoming scheduled departures.

@@ -4,7 +4,6 @@ import CoreLocation
 import Network
 import PDFKit
 import SwiftUI
-
 struct HomeScreenContent: View {
     private enum HomeTab { case departures, planning, information, safety }
 
@@ -133,11 +132,8 @@ struct HomeScreenContent: View {
 
     private var departures: some View {
         NavigationStack {
-            ZStack {
-                PATCOHomeBackground()
-
-                ScrollView {
-                  VStack(spacing: 10) {
+            ScrollView {
+                VStack(spacing: 10) {
                     header
                         .padding(.top, 2)
                     liveTripShortcut
@@ -156,17 +152,15 @@ struct HomeScreenContent: View {
                         .environment(\.colorScheme, .light)
                 }
                 .padding()
-                .padding(.bottom, 16)
+                .padding(.bottom, 36)
                 .frame(maxWidth: .infinity, alignment: .top)
-                }
-                .scrollIndicators(.visible)
-                .refreshable {
-                    await model.refreshAll(forceSpecialScheduleRefresh: true, forceLocationRefresh: true)
-                }
-
+            }
+            .scrollIndicators(.visible)
+            .refreshable {
+                await model.refreshAll(forceSpecialScheduleRefresh: true, forceLocationRefresh: true)
             }
             .navigationTitle("")
-            .navigationBarTitleDisplayMode(.inline)
+            .modifier(PATCOBrandedTabSurface())
             .toolbar {
                 ToolbarItem(placement: .principal) {
                     VStack(spacing: 2) {
@@ -174,7 +168,7 @@ struct HomeScreenContent: View {
                             HStack(spacing: 4) {
                                 Image(systemName: "tram.fill")
                                     .font(.caption.weight(.bold))
-                                    .foregroundStyle(Color.patcoGold)
+                                    .foregroundStyle(.white)
 
                                 Text("Next")
                                     .font(.title3.weight(.semibold))
@@ -186,10 +180,6 @@ struct HomeScreenContent: View {
                             }
                             .lineLimit(1)
                             .minimumScaleFactor(0.70)
-
-                            Capsule()
-                                .fill(Color.patcoGold.opacity(0.82))
-                                .frame(height: 1)
                         }
                         .frame(width: 220)
                         .accessibilityElement(children: .ignore)
@@ -205,7 +195,7 @@ struct HomeScreenContent: View {
                                 HStack(spacing: 7) {
                                     Image(systemName: "calendar")
                                         .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(Color.patcoGold)
+                                        .foregroundStyle(.white)
 
                                     Text(model.schedule.selectedScheduleDateHeaderText)
                                         .font(.system(size: 14, weight: .bold))
@@ -247,46 +237,9 @@ struct HomeScreenContent: View {
         let origin = model.route.selectedStation(model.route.originId)
         let destination = model.route.selectedStation(model.route.destinationId)
         return NavigationStack {
-            List {
-                Section {
-                    Button {
-                        model.schedule.draftScheduleDate = model.schedule.selectedScheduleDate
-                        schedulePickerMode = .arriveBy
-                        model.isShowingScheduleDatePicker = true
-                    } label: {
-                        planningToolLabel("Arrive by", icon: "calendar.badge.clock")
-                    }
-                    .modifier(PATCOActionRow())
-                    .accessibilityIdentifier("planning.arriveBy")
-
-                    Button {
-                        model.schedule.draftScheduleDate = model.schedule.selectedScheduleDate
-                        schedulePickerMode = .trainsAfter
-                        model.isShowingScheduleDatePicker = true
-                    } label: {
-                        planningToolLabel("Depart after", icon: "clock.arrow.circlepath")
-                    }
-                    .modifier(PATCOActionRow())
-                    .accessibilityIdentifier("planning.trainsAfter")
-
-                    Button {
-                        showsRoundTrip = true
-                    } label: {
-                        planningToolLabel("Plan a round trip", icon: "arrow.triangle.2.circlepath")
-                    }
-                    .modifier(PATCOActionRow())
-                    .accessibilityIdentifier("planning.roundTrip")
-
-                    Button {
-                        showsLastTrain = true
-                    } label: {
-                        planningToolLabel("Late-night trains", icon: "moon.stars")
-                    }
-                    .modifier(PATCOActionRow())
-                    .accessibilityIdentifier("home.lastTrain")
-                } header: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Plan a trip").foregroundStyle(Color.patcoGold)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    Group {
                         if let origin, let destination, origin.id != destination.id {
                             Text("\(origin.name) → \(destination.name)")
                                 .accessibilityLabel("Starting route: \(origin.name) to \(destination.name)")
@@ -295,30 +248,59 @@ struct HomeScreenContent: View {
                             Text("Choose stations in a planning tool.")
                         }
                     }
-                    .foregroundStyle(.white)
-                    .textCase(nil)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .patcoSectionHeading()
+                    .padding(.bottom, 8)
+
+                    VStack(spacing: 8) {
+
+                        Button {
+                            model.schedule.draftScheduleDate = model.schedule.selectedScheduleDate
+                            schedulePickerMode = .arriveBy
+                            model.isShowingScheduleDatePicker = true
+                        } label: {
+                            planningToolLabel("Arrive by", icon: "calendar.badge.clock")
+                        }
+                        .accessibilityIdentifier("planning.arriveBy")
+
+                        Button {
+                            model.schedule.draftScheduleDate = model.schedule.selectedScheduleDate
+                            schedulePickerMode = .trainsAfter
+                            model.isShowingScheduleDatePicker = true
+                        } label: {
+                            planningToolLabel("Depart after", icon: "clock.arrow.circlepath")
+                        }
+                        .accessibilityIdentifier("planning.trainsAfter")
+
+                        Button {
+                            showsRoundTrip = true
+                        } label: {
+                            planningToolLabel("Plan a round trip", icon: "arrow.triangle.2.circlepath")
+                        }
+                        .accessibilityIdentifier("planning.roundTrip")
+
+                        Button {
+                            showsLastTrain = true
+                        } label: {
+                            planningToolLabel("Late-night trains", icon: "moon.stars")
+                        }
+                        .accessibilityIdentifier("home.lastTrain")
+                    }
+                    .buttonStyle(.plain)
+                    .patcoMenuPanel()
                 }
+                .padding(.top, 16)
+                .padding(.bottom, 28)
             }
             .navigationTitle("Trip Planning")
-            .scrollContentBackground(.hidden)
             .modifier(PATCOBrandedTabSurface())
         }
         .environment(\.colorScheme, .light)
     }
 
     private func planningToolLabel(_ title: String, icon: String) -> some View {
-        HStack(spacing: 12) {
-            Label(title, systemImage: icon)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-            Image(systemName: "chevron.right")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(Color.patcoCharcoal)
-                .accessibilityHidden(true)
-        }
-        .contentShape(Rectangle())
+        PATCOMenuRow(title: title, icon: icon)
     }
+
 
     private var information: some View {
         AboutView(
@@ -364,14 +346,14 @@ struct HomeScreenContent: View {
                 }
             } label: {
                 Group {
-                    if model.isFindingNearestStation { ProgressView().tint(Color.patcoCharcoal) }
+                    if model.isFindingNearestStation { ProgressView().tint(Color.white) }
                     else { Image(systemName: "location.fill").font(.subheadline) }
                 }
                 .frame(width: 32, height: 32)
             }
             .buttonStyle(.borderedProminent)
-            .tint(Color.patcoGold)
-            .foregroundStyle(Color.patcoCharcoal)
+            .tint(Color.patcoWine)
+            .foregroundStyle(Color.white)
             .accessibilityLabel("Find nearest station")
             .disabled(model.isFindingNearestStation || !model.schedule.isViewingToday)
 
@@ -386,40 +368,40 @@ struct HomeScreenContent: View {
         if let nearestStationMessage = model.route.nearestStationMessage {
             Text(nearestStationMessage)
                 .font(.footnote)
-                .foregroundStyle(.white.opacity(0.78))
+                .foregroundStyle(Color.patcoCharcoal.opacity(0.82))
         } else if let nearestRouteStationName = model.route.nearestRouteStationName {
             VStack(alignment: .leading, spacing: 2) {
                 Label("Nearest route station: \(nearestRouteStationName)", systemImage: "mappin.and.ellipse")
                     .font(.footnote)
-                    .foregroundStyle(.white.opacity(0.78))
+                    .foregroundStyle(Color.patcoCharcoal.opacity(0.82))
                     .lineLimit(1)
 
                 Text("Route direction is based on nearest route station")
                     .font(.caption2.weight(.medium))
-                    .foregroundStyle(.white.opacity(0.52))
+                    .foregroundStyle(Color.patcoCharcoal.opacity(0.70))
                     .lineLimit(1)
             }
         } else if let currentStationName = model.route.currentStationName {
             VStack(alignment: .leading, spacing: 2) {
                 Label("Current station: \(currentStationName)", systemImage: "mappin.and.ellipse")
                     .font(.footnote)
-                    .foregroundStyle(.white.opacity(0.78))
+                    .foregroundStyle(Color.patcoCharcoal.opacity(0.82))
                     .lineLimit(1)
 
                 Text("Pick a route to orient departures")
                     .font(.caption2.weight(.medium))
-                    .foregroundStyle(.white.opacity(0.52))
+                    .foregroundStyle(Color.patcoCharcoal.opacity(0.70))
                     .lineLimit(1)
             }
         } else if let message = model.locationProvider.errorMessage {
             Label(message, systemImage: "location.slash")
                 .font(.footnote)
-                .foregroundStyle(.white.opacity(0.78))
+                .foregroundStyle(Color.patcoCharcoal.opacity(0.82))
                 .lineLimit(1)
         } else {
             Text("Use current location")
                 .font(.footnote)
-                .foregroundStyle(.white.opacity(0.78))
+                .foregroundStyle(Color.patcoCharcoal.opacity(0.82))
                 .lineLimit(1)
         }
     }
@@ -564,13 +546,6 @@ struct HomeScreenContent: View {
 
 }
 
-struct PATCOHomeBackground: View {
-    var body: some View {
-        LinearGradient(colors: [.patcoWine, .patcoCharcoal, .patcoRail],
-                       startPoint: .topLeading, endPoint: .bottomTrailing)
-            .ignoresSafeArea()
-    }
-}
 
 // Own both colors so a system toolbar material can't put gold text on white.
 extension ToolbarContent {
@@ -643,8 +618,8 @@ struct PATCOPrimaryButtonStyle: ButtonStyle {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, minHeight: 44)
-            .foregroundStyle(enabled ? Color.white : Color(white: 0.30))
-            .background(enabled ? Color.patcoWine : Color(white: 0.90), in: Capsule())
+            .foregroundStyle(enabled ? Color.white : Color(white: 0.23))
+            .background(enabled ? Color.patcoWine : Color(white: 0.84), in: Capsule())
             .opacity(configuration.isPressed ? 0.8 : 1)
             .contentShape(Capsule())
     }
@@ -715,12 +690,136 @@ private struct PATCODialog: ViewModifier {
     }
 }
 
+struct PATCODisclosureStyle: DisclosureGroupStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(.snappy) { configuration.isExpanded.toggle() }
+            } label: {
+                HStack(spacing: 10) {
+                    configuration.label.patcoMenuTitle()
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    PATCOMenuIndicator(symbol: configuration.isExpanded ? "chevron.down" : "chevron.right")
+                }
+                .frame(minHeight: 54)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(configuration.isExpanded ? "Expanded" : "Collapsed")
+
+            if configuration.isExpanded {
+                VStack(alignment: .leading, spacing: 8) { configuration.content }
+                    .font(.callout)
+                    .padding(.bottom, 12)
+            }
+        }
+    }
+}
+
+struct PATCOMenuRow: View {
+    let title: String
+    let icon: String
+    var subtitle: String? = nil
+    var opensExternally = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Label {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title)
+                    if let subtitle {
+                        Text(subtitle).patcoMenuDescription()
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                Image(systemName: icon)
+            }
+            .patcoMenuTitle()
+            Spacer(minLength: 0)
+            PATCOMenuIndicator(symbol: opensExternally ? "arrow.up.right.square" : "chevron.right")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(minHeight: 54)
+        .background(Color.patcoRow, in: RoundedRectangle(cornerRadius: 8))
+        .contentShape(Rectangle())
+    }
+}
+
+struct PATCOMenuIndicator: View {
+    let symbol: String
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(Color.patcoWine)
+            .frame(width: 18)
+            .accessibilityHidden(true)
+    }
+}
+
+private struct PATCOMenuLabelStyle: LabelStyle {
+    @ScaledMetric(relativeTo: .callout) private var iconWidth = 24
+
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 10) {
+            configuration.icon.frame(width: iconWidth)
+            configuration.title
+        }
+    }
+}
+
+private struct PATCOMenuDescription: ViewModifier {
+    @ScaledMetric(relativeTo: .subheadline) private var size = 14
+    let color: Color
+
+    func body(content: Content) -> some View {
+        content.font(.system(size: size, weight: .regular))
+            .foregroundStyle(color)
+    }
+}
+
+extension View {
+    func patcoMenuDescription(color: Color = .patcoCharcoal.opacity(0.78)) -> some View {
+        modifier(PATCOMenuDescription(color: color))
+    }
+
+    func patcoMenuTitle() -> some View {
+        font(.callout.weight(.semibold))
+            .labelStyle(PATCOMenuLabelStyle())
+            .foregroundStyle(Color.patcoWine)
+    }
+
+    func patcoSectionHeading() -> some View {
+        font(.headline)
+            .foregroundStyle(.white)
+            .padding(.horizontal, 24)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    func patcoMenuPanel() -> some View {
+        padding(9)
+            .background(Color.patcoPanel, in: RoundedRectangle(cornerRadius: 8))
+            .padding(.horizontal, 16)
+    }
+
+    func patcoSchedulePanel() -> some View {
+        frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .padding(.bottom, 16)
+            .background(Color.patcoPanel, in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
 struct PATCOBrandedTabSurface: ViewModifier {
     func body(content: Content) -> some View {
         content
             .background(PATCOHomeBackground())
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(Color.patcoWine, for: .navigationBar)
+            .toolbarBackground(Color.patcoHeader, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
             .toolbarColorScheme(.dark, for: .navigationBar)
     }
@@ -752,9 +851,9 @@ struct PATCOBrandedSection<Rows: View, Header: View, Footer: View>: View {
         Section {
             rows.modifier(PATCOActionRow())
         } header: {
-            header.foregroundStyle(Color.patcoGold).textCase(nil)
+            header.font(.headline).foregroundStyle(.white).textCase(nil)
         } footer: {
-            footer.foregroundStyle(.white)
+            footer.patcoMenuDescription(color: .white)
         }
     }
 }
@@ -769,15 +868,30 @@ struct PATCOActionRow: ViewModifier {
     func body(content: Content) -> some View {
         content
             .listRowSeparator(.hidden)
-            .listRowInsets(EdgeInsets(top: 14, leading: 20, bottom: 14, trailing: 20))
+            .listRowInsets(EdgeInsets(top: 14, leading: 23, bottom: 14, trailing: 23))
             .listRowBackground(
                 Color.patcoPanel.overlay {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(.white)
+                        .fill(Color.patcoRow)
                         .padding(.horizontal, 9)
                         .padding(.vertical, 4)
                 }
             )
+    }
+}
+
+// Draw the inset behind the content so call targets keep their full size.
+private struct PATCOInsetPanel: ViewModifier {
+    func body(content: Content) -> some View {
+        content.background {
+            RoundedRectangle(cornerRadius: 8)
+                .fill(Color.patcoPanel)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(Color.patcoRow)
+                        .padding(5)
+                }
+        }
     }
 }
 
@@ -802,7 +916,7 @@ private struct PATCOSafetyView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 16) {
                     VStack(alignment: .leading, spacing: 8) {
                         safetyHeader("Get help now")
                         VStack(spacing: 0) {
@@ -823,7 +937,7 @@ private struct PATCOSafetyView: View {
                             .accessibilityIdentifier("safety.callPolice")
                         }
                         .buttonStyle(.plain)
-                        .background(Color.patcoPanel, in: RoundedRectangle(cornerRadius: 8))
+                        .modifier(PATCOInsetPanel())
                     }
                     dispatchGuidance
                     reportingLink
@@ -864,6 +978,9 @@ private struct PATCOSafetyView: View {
                     .accessibilityLabel(photo.description)
                     .navigationTitle(photo.title)
                     .navigationBarTitleDisplayMode(.inline)
+                    .toolbarBackground(Color.patcoWine, for: .navigationBar)
+                    .toolbarBackground(.visible, for: .navigationBar)
+                    .toolbarColorScheme(.dark, for: .navigationBar)
                     .toolbar {
                         ToolbarItem(placement: .topBarTrailing) {
                             PATCOCloseButton(label: "Close safety photo") { selectedPhoto = nil }
@@ -882,7 +999,8 @@ private struct PATCOSafetyView: View {
     private func safetyHeader(_ title: String) -> some View {
         Text(title)
             .font(.headline)
-            .foregroundStyle(Color.patcoGold)
+            .padding(.horizontal, 8)
+            .foregroundStyle(.white)
             .accessibilityAddTraits(.isHeader)
     }
 
@@ -901,7 +1019,7 @@ private struct PATCOSafetyView: View {
                                 dispatchBullet("Estimated location")
                             }
                             ForEach(reading.detail.split(separator: "\n"), id: \.self) { line in
-                                dispatchBullet(String(line)).padding(.leading, 24)
+                                dispatchBullet(String(line)).fontWeight(.semibold).padding(.leading, 24)
                             }
                         } else {
                             dispatchBullet("Your station or next stop")
@@ -919,7 +1037,7 @@ private struct PATCOSafetyView: View {
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(14)
-            .background(Color.patcoPanel, in: RoundedRectangle(cornerRadius: 8))
+            .modifier(PATCOInsetPanel())
         }
     }
 
@@ -927,13 +1045,13 @@ private struct PATCOSafetyView: View {
         Link(destination: URL(string: "https://apps.apple.com/us/app/look-up-speak-up/id1467925069")!) {
             VStack(alignment: .leading, spacing: 4) {
                 Label("Look Up Speak Up", systemImage: "bubble.left.and.text.bubble.right")
-                    .font(.headline)
+                    .patcoMenuTitle()
                 Text("Report suspicious activity anonymously to DRPA/PATCO Police, 24 hours a day.")
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .foregroundStyle(Color.patcoCharcoal)
+                    .patcoMenuDescription()
                 Label("View in App Store", systemImage: "arrow.up.right.square")
-                    .fontWeight(.semibold)
+                    .patcoMenuTitle()
             }
             .foregroundStyle(Color.patcoWine)
             .contentShape(Rectangle())
@@ -943,7 +1061,7 @@ private struct PATCOSafetyView: View {
         .font(.subheadline)
         .fixedSize(horizontal: false, vertical: true)
         .padding(14)
-        .background(Color.patcoPanel, in: RoundedRectangle(cornerRadius: 8))
+        .modifier(PATCOInsetPanel())
     }
 
     private var callBar: some View {
@@ -988,17 +1106,12 @@ private struct PATCOSafetyView: View {
             VStack(alignment: .leading, spacing: 8) {
                 details
             }
-            .padding(.bottom, 12)
             .foregroundStyle(Color.patcoCharcoal)
             .fixedSize(horizontal: false, vertical: true)
         } label: {
             Label(title, systemImage: icon)
-                .font(.body.weight(.semibold))
-                .foregroundStyle(Color.patcoWine)
-                .frame(minHeight: 48)
         }
-        .padding(.vertical, 4)
-        .tint(Color.patcoWine)
+        .disclosureGroupStyle(PATCODisclosureStyle())
     }
 
     private var safetyInformation: some View {
@@ -1008,18 +1121,18 @@ private struct PATCOSafetyView: View {
                 safetyTopic("On the train", icon: "tram.fill") {
                     onboardIntercomGuidance
                     Text("Where to sit")
-                        .font(.subheadline.weight(.semibold))
+                        .font(.callout.weight(.semibold))
                         .foregroundStyle(Color.patcoWine)
                         .accessibilityAddTraits(.isHeader)
                     Text("When possible, ride in the first car, where the train operator is located, or choose a car occupied by other passengers.")
-                        .font(.subheadline)
+                        .font(.callout)
                     Text("Sit down when you can. If you stand, hold on to a pole or seatback to steady yourself.")
-                        .font(.subheadline)
+                        .font(.callout)
                 }
                 Divider()
                 safetyTopic("At the station", icon: "phone.connection") {
                     Text("\(Text("Dial 5555").bold()) for Transit Police on a red Call for Aid phone, or use a yellow emergency call box.")
-                        .font(.subheadline)
+                        .font(.callout)
                     let photos = dynamicTypeSize.isAccessibilitySize
                         ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(spacing: 6))
                     photos {
@@ -1028,19 +1141,19 @@ private struct PATCOSafetyView: View {
                         stationHelpPhoto("PATCOStationFareGate", caption: "Fare gates", label: "Red Call for Aid phone at the fare gates")
                     }
                     Text("Never enter the tracks to retrieve a dropped item.")
-                        .font(.subheadline.bold())
+                        .font(.callout.bold())
                     Text("The electrified third rail can be fatal. Ask a PATCO employee for help.")
-                        .font(.subheadline)
+                        .font(.callout)
                     Text("Stay behind the yellow line. Watch the gap when getting on or off the train.")
-                        .font(.subheadline)
+                        .font(.callout)
                     Text("Walk, don’t run. PATCO recommends arriving at least 10 minutes before departure.")
-                        .font(.subheadline)
+                        .font(.callout)
                 }
                 Divider()
                 safetyTopic("Finding your car number", icon: "number.square") {
                     Text("Look above the door at either end of the train car, next to the EXIT sign. In this example, the car number is 1039.")
-                        .font(.subheadline)
-                    Text("Don’t delay calling for help to find it.").font(.subheadline.bold())
+                        .font(.callout)
+                    Text("Don’t delay calling for help to find it.").font(.callout.bold())
                     Button {
                         selectedPhoto = SafetyPhoto(asset: "PATCOCarNumber", title: "Car number example",
                                                     description: "Car number 1039 highlighted beside the EXIT sign")
@@ -1061,18 +1174,18 @@ private struct PATCOSafetyView: View {
                 Divider()
                 safetyTopic("Traveling at night", icon: "moon.fill") {
                     Text("Wait near other passengers or an emergency call box. If you feel uncomfortable, move closer to others or ask a PATCO employee for help.")
-                        .font(.subheadline)
+                        .font(.callout)
                     Text("Travel with someone when possible. Choose the first car near the operator or a car with other riders.")
-                        .font(.subheadline)
+                        .font(.callout)
                 }
                 Divider()
                 safetyTopic("Traveling with children", icon: "figure.and.child.holdinghands") {
                     Text("Hold your child’s hand on the platform and when getting on or off the train. Watch the gap together.")
-                        .font(.subheadline)
+                        .font(.callout)
                     Text("Keep strollers away from the platform edge and set the brake.")
-                        .font(.subheadline)
+                        .font(.callout)
                     Text("If you get separated, alert the train operator or use a red Call for Aid phone.")
-                        .font(.subheadline)
+                        .font(.callout)
                 }
                 Divider()
                 brochureButton
@@ -1080,20 +1193,19 @@ private struct PATCOSafetyView: View {
             .buttonStyle(.plain)
             .foregroundStyle(Color.patcoWine)
             .padding(.horizontal, 14)
-            .background(Color.patcoPanel, in: RoundedRectangle(cornerRadius: 8))
+            .modifier(PATCOInsetPanel())
         }
     }
 
     private var brochureButton: some View {
         Button { showsBrochure = true } label: {
             HStack {
-                Label("PATCO safety brochure (PDF)", systemImage: "doc.text").font(.body.weight(.semibold))
+                Label("PATCO safety brochure (PDF)", systemImage: "doc.text").patcoMenuTitle()
                 Spacer(minLength: 4)
-                Image(systemName: "chevron.right").accessibilityHidden(true)
+                PATCOMenuIndicator(symbol: "chevron.right")
             }
             .fixedSize(horizontal: false, vertical: true)
-            .frame(minHeight: 48)
-            .padding(.vertical, 4)
+            .frame(minHeight: 54)
             .contentShape(Rectangle())
         }
         .accessibilityHint("Opens the PDF in the app")
@@ -1130,8 +1242,8 @@ private struct PATCOSafetyView: View {
             selectedPhoto = SafetyPhoto(asset: asset, title: caption, description: label)
         } label: {
             VStack(spacing: 5) {
-                Color.clear.aspectRatio(0.85, contentMode: .fit)
-                    .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? 132 : nil)
+                Color.clear.aspectRatio(0.8, contentMode: .fit)
+                    .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? 168 : nil)
                     .overlay {
                         (Self.stationThumbnails[asset].map { Image(uiImage: $0) } ?? Image(asset))
                             .resizable().interpolation(.high)
@@ -1139,7 +1251,7 @@ private struct PATCOSafetyView: View {
                     }
                     .clipShape(RoundedRectangle(cornerRadius: 4))
                     .overlay(alignment: .bottomTrailing) { enlargeIcon }
-                Text(caption).font(.caption.weight(.semibold))
+                Text(caption).patcoMenuDescription()
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity)
@@ -1154,13 +1266,13 @@ private struct PATCOSafetyView: View {
     private var onboardIntercomGuidance: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("If it’s safe to do so, press the red intercom button to alert the train operator.")
-                .font(.subheadline.bold())
+                .font(.callout.bold())
             let layout = dynamicTypeSize.isAccessibilitySize
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
                 : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
             layout {
                 Text("The emergency intercom is behind the operator console near the flip-up seats in each car.")
-                    .font(.subheadline)
+                    .font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("safety.intercomLocation")
@@ -1232,7 +1344,7 @@ private struct PATCOSafetyView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.headline).foregroundStyle(tint)
                 if let number { Text(number).font(.subheadline.weight(.semibold)) }
-                Text(detail).font(.subheadline)
+                Text(detail).patcoMenuDescription()
             }
             .foregroundStyle(Color.patcoCharcoal)
             .fixedSize(horizontal: false, vertical: true)
@@ -1294,7 +1406,7 @@ private struct PATCOSafetyPDFSheet: View {
                 }.patcoFlatToolbar()
             }
         }
-        .presentationBackground(Color.patcoWine)
+        .presentationBackground(Color.patcoHeader)
         .task { await loadDocument() }
     }
 
@@ -1374,21 +1486,21 @@ private struct HomeTripShortcut: View {
                                     .multilineTextAlignment(.leading)
                                 if let estimate = summary?.destinationEstimate(at: now), now >= session.departure {
                                     Text("Estimated arrival: \(PATCOClock.timeText(estimate.date, relativeTo: now))")
-                                        .font(.caption)
+                                        .patcoMenuDescription(color: .white.opacity(0.86))
                                 } else {
                                     Text("Scheduled arrival: \(PATCOClock.timeText(session.arrival, relativeTo: now))")
-                                        .font(.caption)
+                                        .patcoMenuDescription(color: .white.opacity(0.86))
                                 }
                                 if now >= session.departure, let summary,
                                    let stop = summary.nextStop(at: now),
                                    let label = summary.nextStopSummaryLabel(at: now) {
-                                    Text("\(label): \(stop.station.name)").font(.caption.weight(.semibold))
+                                    Text("\(label): \(stop.station.name)").font(.callout.weight(.semibold))
                                 }
                             }
                             .multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            Image(systemName: "chevron.right")
+                            Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
                         }
                         .foregroundStyle(.white)
                         .padding(12)

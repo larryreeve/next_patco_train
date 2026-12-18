@@ -104,7 +104,7 @@ struct NearbyStationsView: View {
                             .frame(maxWidth: .infinity, alignment: .trailing)
                         }
                         if phone == nil, let message = locationProvider.errorMessage {
-                            Text(message).font(.caption).foregroundStyle(.secondary)
+                            Text(message).patcoMenuDescription()
                         }
                     }
                     PATCOBrandedSection(phone == nil ? "All stations" : "Stations by distance") {
@@ -117,8 +117,7 @@ struct NearbyStationsView: View {
                                         span: .init(latitudeDelta: 0.008, longitudeDelta: 0.008)))
                                 } label: {
                                     Text(station.name)
-                                        .font(.headline)
-                                        .foregroundStyle(Color.patcoSurfaceText)
+                                        .patcoMenuTitle()
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
                                 .buttonStyle(.borderless)
@@ -130,29 +129,25 @@ struct NearbyStationsView: View {
                                         selectedStationInformation = StationInformationDestination(
                                             station: station, url: url)
                                     } label: {
-                                        Image(systemName: "chevron.right")
-                                            .font(.footnote.weight(.semibold))
-                                            .foregroundStyle(.secondary)
+                                        PATCOMenuIndicator(symbol: "chevron.right")
                                             .frame(width: 44, height: 44)
                                             .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.borderless)
                                     .accessibilityLabel("Station information for \(station.name)")
-                                    .accessibilityHint("Opens the PATCO station page")
+                                    .accessibilityHint("Opens the station guide")
                                     .accessibilityIdentifier("stations.information.\(station.name)")
                                 }
                               }
                                 if let phone {
                                     Text("\((phone.distance(from: station.location) / 1609.344).formatted(.number.precision(.fractionLength(1)))) mi straight-line distance")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                        .patcoMenuDescription()
                                 }
                                 HStack(spacing: 16) {
                                     Button { openDirections(station, .walking) } label: {
                                         HStack {
                                             Label("Walk", systemImage: "figure.walk")
-                                            Image(systemName: "arrow.up.right.square")
-                                                .accessibilityHidden(true)
+                                            PATCOMenuIndicator(symbol: "arrow.up.right.square")
                                         }
                                             .frame(minHeight: 44)
                                     }
@@ -163,15 +158,14 @@ struct NearbyStationsView: View {
                                     Button { openDirections(station, .driving) } label: {
                                         HStack {
                                             Label("Drive", systemImage: "car")
-                                            Image(systemName: "arrow.up.right.square")
-                                                .accessibilityHidden(true)
+                                            PATCOMenuIndicator(symbol: "arrow.up.right.square")
                                         }
                                             .frame(minHeight: 44)
                                     }
                                     .accessibilityLabel("Driving directions to \(station.name)")
                                     .accessibilityHint("Leaves this app and opens Apple Maps")
                                 }
-                                .font(.subheadline.weight(.medium))
+                                .patcoMenuTitle()
                                 .buttonStyle(.borderless)
                             }
                         }
@@ -224,7 +218,7 @@ struct NearbyStationsView: View {
         }
         .tint(Color.patcoWine)
         .environment(\.colorScheme, .light)
-        .presentationBackground(Color.patcoWine)
+        .presentationBackground(Color.patcoHeader)
         .onChange(of: locationProvider.currentLocation?.timestamp) { _, _ in
             if pendingPhoneRecenter {
                 centerOnPhone(position: showsFullScreenMap ? $fullScreenCamera : $camera)
@@ -440,7 +434,7 @@ struct TripRouteMap<Speed: View>: View {
                     }
             }
             .tint(Color.patcoWine)
-            .presentationBackground(Color.patcoWine)
+            .presentationBackground(Color.patcoHeader)
             .presentationDetents([.large])
         }
     }
@@ -475,7 +469,7 @@ struct TripRouteMap<Speed: View>: View {
                           Group {
                             if index == 0 {
                                 Image(systemName: "circle.fill")
-                                    .font(.caption2.weight(.bold))
+                                    .font(.caption.weight(.bold))
                                     .foregroundStyle(Color.patcoCharcoal)
                                     .frame(width: 20, height: 20)
                                     .background(bluetoothDetectedStations.contains(stop.station.name) ? Color.teal : Color.patcoGold, in: Circle())
@@ -483,7 +477,7 @@ struct TripRouteMap<Speed: View>: View {
                                     .accessibilityLabel("Origin: \(stop.station.name)\(bluetoothDetectedStations.contains(stop.station.name) ? ", Bluetooth detected" : "")")
                             } else if index == stops.count - 1 {
                                 Image(systemName: "flag.fill")
-                                    .font(.caption2.weight(.bold))
+                                    .font(.caption.weight(.bold))
                                     .foregroundStyle(.white)
                                     .frame(width: 20, height: 20)
                                     .background(bluetoothDetectedStations.contains(stop.station.name) ? Color.teal : Color.patcoWine, in: Circle())
@@ -598,7 +592,7 @@ struct TripRouteMap<Speed: View>: View {
             }
             .stroke(Color.patcoWine.opacity(0.65), lineWidth: 1)
             Text(label.name)
-                .font(.caption2.weight(.semibold))
+                .font(.footnote.weight(.semibold))
                 .foregroundStyle(Color.patcoWine)
                 .padding(.horizontal, 4)
                 .padding(.vertical, 2)

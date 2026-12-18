@@ -1,10 +1,71 @@
 import SwiftUI
+struct PlanningPanel<Content: View>: View {
+    let heading: String?
+    let symbol: String?
+    let content: Content
+
+    init(_ heading: String? = nil, symbol: String? = nil, @ViewBuilder content: () -> Content) {
+        self.heading = heading
+        self.symbol = symbol
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let heading {
+                HStack(spacing: 6) {
+                    if let symbol { Image(systemName: symbol).accessibilityHidden(true) }
+                    Text(heading)
+                }
+                .patcoSectionHeading()
+            }
+            VStack(alignment: .leading, spacing: 8) { content }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12)
+                .patcoBrandedPanel()
+        }
+    }
+}
+
+struct PlanningStationPicker: View {
+    let title: String
+    @Binding var selection: Station.ID?
+    let stations: [Station]
+    let excluding: Station.ID?
+    @Environment(\.dynamicTypeSize) private var size
+
+    var body: some View {
+        let layout = size.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 8))
+        layout {
+            Text(title).fixedSize()
+            if !size.isAccessibilitySize { Spacer(minLength: 0) }
+            Picker(title, selection: $selection) {
+                Text("Choose station").tag(nil as Station.ID?)
+                ForEach(stations.filter { $0.id != excluding }) { station in
+                    Text(station.name).tag(Optional(station.id))
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+        }
+        .frame(minHeight: 44)
+    }
+}
+
+extension View {
+    func planningTime() -> some View {
+        font(.title3.weight(.semibold).monospacedDigit()).foregroundStyle(Color.patcoWine)
+    }
+}
+
 
 extension View {
     func patcoBrandedPanel() -> some View {
-        background(.white, in: RoundedRectangle(cornerRadius: 8))
+        background(Color.patcoRow, in: RoundedRectangle(cornerRadius: 8))
             .padding(9)
-            .background(Color.patcoPanel, in: RoundedRectangle(cornerRadius: 12))
+            .background(Color.patcoPanel, in: RoundedRectangle(cornerRadius: 8))
             .padding(.horizontal, 16)
     }
 
@@ -122,7 +183,7 @@ struct HomeScheduleDatePicker: View {
         }
         .tint(Color.patcoWine)
         .environment(\.colorScheme, .light)
-        .presentationBackground(Color.patcoWine)
+        .presentationBackground(Color.patcoHeader)
         .presentationDetents(isPlanning ? [.large] : [.height(620), .large],
                              selection: isPlanning ? .constant(.large) : $departuresDetent)
         .onAppear {
@@ -143,103 +204,120 @@ struct HomeScheduleDatePicker: View {
     }
 
     private var planningForm: some View {
-        Form {
-            if !searched {
-                PATCOBrandedSection {
-                    arrivalStationPicker("From", selection: $originID, excluding: destinationID,
-                                         identifier: "schedule.arrivalFrom")
-                    arrivalStationPicker("To", selection: $destinationID, excluding: originID,
-                                         identifier: "schedule.arrivalTo")
-                    Button {
-                        let previousOrigin = originID
-                        originID = destinationID
-                        destinationID = previousOrigin
-                        clearResults()
-                    } label: {
-                        Label("Reverse this trip", systemImage: "arrow.left.arrow.right")
-                            .fontWeight(.semibold)
-                    }
-                    .disabled(originID == nil || destinationID == nil)
-                }
-                PATCOBrandedSection {
-                    DatePicker("Date", selection: $draftScheduleDate,
-                               in: patcoCalendar.startOfDay(for: Date())...lastSelectableScheduleDate,
-                               displayedComponents: .date)
-                        .accessibilityIdentifier("schedule.arrivalDate")
-                    Button {
-                        draftTargetTime = targetTime ?? suggestedTime()
-                        showsTimePicker = true
-                    } label: {
-                        HStack {
-                            Text(title)
-                                .foregroundStyle(Color.patcoCharcoal)
-                            Spacer()
-                            Text(targetTime.map { PATCOClock.timeText($0) } ?? "Choose time")
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                if !searched {
+                    PlanningPanel {
+                        arrivalStationPicker("From", selection: $originID, excluding: destinationID,
+                                             identifier: "schedule.arrivalFrom")
+                        Divider()
+                        arrivalStationPicker("To", selection: $destinationID, excluding: originID,
+                                             identifier: "schedule.arrivalTo")
+                        Divider()
+                        Button {
+                            let previousOrigin = originID
+                            originID = destinationID
+                            destinationID = previousOrigin
+                            clearResults()
+                        } label: {
+                            Label("Reverse this trip", systemImage: "arrow.left.arrow.right")
+                                .frame(minHeight: 44)
                                 .fontWeight(.semibold)
-                            Image(systemName: "chevron.right")
-                                .font(.footnote.weight(.semibold))
-                                .accessibilityHidden(true)
                         }
-                        .contentShape(Rectangle())
+                        .disabled(originID == nil || destinationID == nil)
                     }
-                    .accessibilityIdentifier(isSearchingAfter ? "schedule.departureTime" : "schedule.arrivalTime")
-                }
-                .environment(\.timeZone, patcoCalendar.timeZone)
-                PATCOBrandedSection {
+                    PlanningPanel {
+                        DatePicker("Date", selection: $draftScheduleDate,
+                                   in: patcoCalendar.startOfDay(for: Date())...lastSelectableScheduleDate,
+                                   displayedComponents: .date)
+                            .accessibilityIdentifier("schedule.arrivalDate")
+                        Divider()
+                        Button {
+                            draftTargetTime = targetTime ?? suggestedTime()
+                            showsTimePicker = true
+                        } label: {
+                            HStack {
+                                Text(title)
+                                    .foregroundStyle(Color.patcoCharcoal)
+                                Spacer()
+                                Text(targetTime.map { PATCOClock.timeText($0) } ?? "Choose time")
+                                    .fontWeight(.semibold)
+                                Image(systemName: "chevron.right")
+                                    .font(.footnote.weight(.semibold))
+                                    .accessibilityHidden(true)
+                            }
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .accessibilityIdentifier(isSearchingAfter ? "schedule.departureTime" : "schedule.arrivalTime")
+                    }
+                    .environment(\.timeZone, patcoCalendar.timeZone)
                     Button("Find trains", action: search)
                         .buttonStyle(PATCOPrimaryButtonStyle())
                         .disabled(searching || targetTime == nil || originID == nil || destinationID == nil || originID == destinationID)
+                        .padding(.horizontal, 16)
                 }
-            }
-            if searched, let time = searchedTime {
-                PATCOBrandedSection {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 4) {
-                            if let origin = stations.first(where: { $0.id == originID }),
-                               let destination = stations.first(where: { $0.id == destinationID }) {
-                                Text("\(origin.name) → \(destination.name)").font(.headline)
+                if searched, let time = searchedTime {
+                    PlanningPanel {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 4) {
+                                if let origin = stations.first(where: { $0.id == originID }),
+                                   let destination = stations.first(where: { $0.id == destinationID }) {
+                                    Text("\(origin.name) → \(destination.name)").font(.headline)
+                                }
+                                Text("\(departureDateText(.dateTime.weekday(.abbreviated).month(.abbreviated).day())) · \(title) \(PATCOClock.timeText(time))")
+                                    .patcoMenuDescription()
                             }
-                            Text("\(departureDateText(.dateTime.weekday(.abbreviated).month(.abbreviated).day())) · \(title) \(PATCOClock.timeText(time))")
-                                .font(.subheadline).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Button("Edit") { clearResults() }
-                            .buttonStyle(.borderless)
-                            .accessibilityLabel("Edit search")
-                    }
-                }
-            }
-            if searching { PATCOBrandedSection { ProgressView("Checking schedules...") } }
-            if let warning { PATCOBrandedSection { Text(warning).foregroundStyle(Color.patcoWine) } }
-            if searched && isSearchingAfter {
-                departuresAfterResults
-            } else if searched {
-                PATCOBrandedSection {
-                    if let train = results.first {
-                        planningResult(train, title: "Latest train that arrives in time")
-                    } else if let laterTrain {
-                        Text("No upcoming train arrives by your target.")
-                        planningResult(laterTrain, title: "Closest later arrival")
-                    } else {
-                        Text("No upcoming train is scheduled to arrive by this time.")
-                    }
-                }
-                if results.count > 1 {
-                    PATCOBrandedSection {
-                        DisclosureGroup("Earlier train", isExpanded: $earlierTrainExpanded) {
-                            planningResult(results[1], title: nil)
+                            Spacer()
+                            Button("Edit") { clearResults() }
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel("Edit search")
                         }
                     }
                 }
+                if searching { PlanningPanel { ProgressView("Checking schedules...") } }
+                if let warning { PlanningPanel { Text(warning).foregroundStyle(Color.patcoWine) } }
+                if searched && isSearchingAfter {
+                    departuresAfterResults
+                } else if searched {
+                    PlanningPanel {
+                        if let train = results.first {
+                            planningResult(train, title: "Latest train that arrives in time")
+                                .padding(.leading, 10)
+                                .overlay(alignment: .leading) {
+                                    Capsule().fill(Color.patcoSuccess).frame(width: 3)
+                                }
+                        } else if let laterTrain {
+                            Text("No upcoming train arrives by your target.")
+                            planningResult(laterTrain, title: "Closest later arrival")
+                        } else {
+                            Text("No upcoming train is scheduled to arrive by this time.")
+                        }
+                    }
+                    if results.count > 1 {
+                        PlanningPanel {
+                            DisclosureGroup("Earlier train", isExpanded: $earlierTrainExpanded) {
+                                planningResult(results[1], title: nil)
+                            }
+                        }
+                    }
+                }
             }
+            .padding(.vertical, 16)
         }
     }
 
     @ViewBuilder private var departuresAfterResults: some View {
         let allResultsUseSpecialSchedule = !results.isEmpty && results.allSatisfy(\.isSpecialSchedule)
-        PATCOBrandedSection {
+        if allResultsUseSpecialSchedule {
+            Label("Special schedule applied", systemImage: "calendar")
+                .font(.subheadline.weight(.semibold)).foregroundStyle(Color.patcoGold)
+                .padding(.horizontal, 16)
+        }
+        LazyVStack(spacing: 8) {
             if results.isEmpty {
                 Text("No upcoming departures found after this time on the selected date.")
+                    .padding(12)
             } else {
                 ForEach(results) { train in
                     Button {
@@ -261,19 +339,21 @@ struct HomeScheduleDatePicker: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .padding(12)
+                    .background(Color.patcoRow, in: RoundedRectangle(cornerRadius: 8))
                     .accessibilityIdentifier("schedule.departuresAfterResult")
                 }
             }
-        } header: {
-            if allResultsUseSpecialSchedule { Text("Special schedule applied") }
         }
+        .padding(10)
+        .background(Color.patcoPanel, in: RoundedRectangle(cornerRadius: 8))
+        .padding(.horizontal, 16)
     }
 
     private func departuresAfterTimes(_ train: Departure) -> some View {
-        let departure = Text(PATCOClock.timeText(train.departureDate)).font(.headline.monospacedDigit())
+        let departure = Text(PATCOClock.timeText(train.departureDate)).planningTime()
         let arrival = Text("Arrives \(PATCOClock.timeText(train.arrivalDate, relativeTo: train.departureDate))")
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
+            .patcoMenuDescription()
         return ViewThatFits(in: .horizontal) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 departure
@@ -315,7 +395,7 @@ struct HomeScheduleDatePicker: View {
                     }.patcoFlatToolbar()
                 }
         }
-        .presentationBackground(Color.patcoWine)
+        .presentationBackground(Color.patcoHeader)
         .presentationDetents(dynamicTypeSize.isAccessibilitySize ? [.large] : [.height(340), .large])
         .preferredColorScheme(.light)
     }
@@ -334,14 +414,9 @@ struct HomeScheduleDatePicker: View {
 
     private func arrivalStationPicker(_ title: String, selection: Binding<Station.ID?>,
                                       excluding: Station.ID?, identifier: String) -> some View {
-        Picker(title, selection: selection) {
-            Text("Choose station").tag(nil as Station.ID?)
-            ForEach(stations.filter { $0.id != excluding }) { station in
-                Text(station.name).tag(Optional(station.id))
-            }
-        }
-        .accessibilityIdentifier(identifier)
-        .onChange(of: selection.wrappedValue) { _, _ in clearResults() }
+        PlanningStationPicker(title: title, selection: selection, stations: stations, excluding: excluding)
+            .accessibilityIdentifier(identifier)
+            .onChange(of: selection.wrappedValue) { _, _ in clearResults() }
     }
 
 
@@ -373,24 +448,23 @@ struct HomeScheduleDatePicker: View {
     private func planningResult(_ train: Departure, title: String?) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             if let title { Text(title).font(.headline).accessibilityAddTraits(.isHeader) }
-            Text("\(train.origin.name) → \(train.destination.name)")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
             timeRow("Scheduled departure", train.departureDate)
             timeRow("Scheduled arrival", train.arrivalDate)
             if let deadline = searchedTime {
                 let difference = train.arrivalDate.timeIntervalSince(deadline)
                 let minutes = Int(ceil(abs(difference) / 60))
                 Text(minutes == 0 ? "At your target time" : "\(minutes) min \(difference > 0 ? "after" : "before") your target")
-                    .font(.subheadline).foregroundStyle(.secondary)
+                    .font(.subheadline).foregroundStyle(Color.patcoCharcoal.opacity(0.8))
             }
             if train.isSpecialSchedule {
-                Text("Special schedule").font(.caption).foregroundStyle(.secondary)
+                Text("Special schedule").font(.caption).foregroundStyle(Color.patcoCharcoal.opacity(0.8))
             }
-            Button("View departure") {
-                openDeparture(train)
+            let button = Button("View departure") { openDeparture(train) }
+            if title == nil {
+                button.buttonStyle(PATCOSecondaryButtonStyle())
+            } else {
+                button.buttonStyle(PATCOPrimaryButtonStyle())
             }
-            .buttonStyle(PATCOPrimaryButtonStyle())
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -407,7 +481,7 @@ struct HomeScheduleDatePicker: View {
             Text(label)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Text(value)
-                .font(.title3.weight(.semibold)).monospacedDigit()
+                .planningTime()
                 .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)

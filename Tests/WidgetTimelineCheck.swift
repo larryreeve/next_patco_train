@@ -108,13 +108,13 @@ struct WidgetTimelineCheck {
         XCTAssertTrue(diagnosticsParts[1].contains("if !isArrivalLog {\n                Section {\n                    Toggle(\"Widget reachability\""),
                      "Widget settings belong only in Widget Diagnostics, not Arrival Diagnostics")
         XCTAssertTrue(diagnosticsParts[1].contains(".onChange(of: widgetReachabilityEnabled)"))
-        XCTAssertTrue(widgetSource.contains("\"Arrives at \\(arrivalText)\""))
+        XCTAssertTrue(widgetSource.contains(".background(HomeWidgetPalette.panel, in: RoundedRectangle"))
         XCTAssertTrue(!widgetSource.contains("Text(\"Leave by\")"))
         XCTAssertTrue(!widgetSource.contains("Text(departure.id == recommendedID ? \"Recommended\""))
         XCTAssertTrue(widgetSource.contains(".accessibilityLabel(spokenDescription)"))
-        XCTAssertTrue(widgetSource.contains("Text(\"Arrives at \\(arrivalText)\")"))
+        XCTAssertTrue(widgetSource.contains("Text(\"Arrives \\(arrivalText)\")"))
         XCTAssertTrue(!widgetSource.contains("\"Arrives \\(arrivalTimeText(for: departure))\""))
-        XCTAssertTrue(widgetSource.contains("minHeight: 21"))
+        XCTAssertTrue(widgetSource.contains("minHeight: compact ? 18 : 21"))
         XCTAssertTrue(widgetSource.contains(".overlay(alignment: .leading)"))
         XCTAssertTrue(widgetSource.contains("guard hasCurrentCatchability else { return nil }"))
         XCTAssertTrue(widgetSource.contains("guard let id = recommendedID"))
@@ -136,12 +136,10 @@ struct WidgetTimelineCheck {
         let limits = after("private var displayLimit: Int", in: widgetSource)
             .components(separatedBy: "private var departureRowSpacing")[0]
         XCTAssertTrue(limits.contains("default:\n            3"))
-        XCTAssertTrue(widgetSource.contains("if widgetFamily == .systemSmall {\n                VStack"))
-        let compactTitle = after("Text(\"PATCO\")", in: widgetSource)
-            .components(separatedBy: "Spacer(minLength: 0)")[0]
-        XCTAssertTrue(compactTitle.contains(".lineLimit(1)"))
-        XCTAssertTrue(compactTitle.contains(".fixedSize(horizontal: true, vertical: false)"),
-                     "Small-widget controls must not compress PATCO into multiple lines")
+        XCTAssertFalse(widgetSource.contains("Text(\"PATCO\")"))
+        XCTAssertFalse(widgetSource.contains("Text(\"Next PATCO Train\")"))
+        XCTAssertTrue(widgetSource.contains(".lineLimit(small ? 2 : 1)"))
+        XCTAssertTrue(widgetSource.contains("routeRevision: small ? nil : entry.routeRevision"))
         let appSource = try! SourceInspection.home()
         XCTAssertTrue(appSource.contains(".onReceive(refreshTimer) { now in\n                guard scenePhase == .active else { return }"),
                       "Routine timer work must stop in the background")
