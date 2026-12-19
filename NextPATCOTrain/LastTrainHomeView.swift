@@ -162,7 +162,12 @@ struct LastTrainHomeView: View {
     @State private var checking = true
     @State private var checkFailed = false
     @State private var now = Date()
+    #if DEBUG && targetEnvironment(simulator)
+    @State private var selectedEvening: Date? = ProcessInfo.processInfo.environment["PATCO_UI_EVENING"]
+        .flatMap(Double.init).map { NightServiceWindow(now: Date(timeIntervalSince1970: $0)).start }
+    #else
     @State private var selectedEvening: Date?
+    #endif
     @State private var reloadID = UUID()
     private var calendar: Calendar { PATCOClock.calendar }
     private var tonight: Date { NightServiceWindow(now: now).start }

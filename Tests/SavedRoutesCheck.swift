@@ -65,8 +65,8 @@ struct SavedRoutesCheck {
 
     static func run() throws {
         let view = try String(contentsOfFile: "NextPATCOTrain/SavedRoutesView.swift", encoding: .utf8)
-        XCTAssertTrue(view.contains("Label(\"Add Route\", systemImage: \"plus\")"))
-        XCTAssertTrue(view.contains(".accessibilityLabel(\"Add Route\")"))
+        XCTAssertTrue(view.contains("Label(\"Add route\", systemImage: \"plus\")"))
+        XCTAssertTrue(view.contains(".accessibilityLabel(\"Add route\")"))
         XCTAssertTrue(view.contains("originId: originId, destinationId: destinationId)"))
         XCTAssertTrue(!view.contains("let route = store.savedRoute(originId: route.originId, destinationId: route.destinationId) ?? route"),
                      "Adding a route must not silently switch into editing an existing route")

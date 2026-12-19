@@ -27,7 +27,9 @@ struct DiagnosticsLayoutCheck {
         for title in ["Activity", "Live tools", "Reports", "Experimental features", "Build"] {
             XCTAssertTrue(source.contains("diagnosticsHeading(\"\(title)\")"))
         }
-        XCTAssertTrue(source.contains(".frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)"))
+        let row = try XCTUnwrap(source.components(separatedBy: "private func diagnosticsRow(").dropFirst().first)
+            .components(separatedBy: "private func aboutLinkRow(")[0]
+        XCTAssertTrue(row.contains(".frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)"))
         XCTAssertTrue(source.contains("Widget activity omits coordinates."))
         XCTAssertFalse(source.contains("No coordinates are recorded."))
         XCTAssertFalse(source.contains("The latest 500 arrival and location events"))

@@ -1,5 +1,21 @@
 # Operational Reference
 
+## Internal TestFlight deployment
+
+Sign in to Xcode for signing and upload. Configure ASC_KEY_ID, ASC_ISSUER_ID
+and ASC_KEY_PATH (absolute path to the private .p8 file) in the deployment
+environment for an App Store Connect team key with permission to manage
+internal TestFlight builds. Keep the key outside the repository.
+
+- Upload without running tests: `ruby Tools/deploy.rb 1.6.0 265` (substitute the intended version and unused build number).
+- Already uploaded: `ruby Tools/deploy.rb --resume 1.6.0 264` (use the actual uploaded version and number). This can assign the build but never uploads it again.
+
+The command polls every 30 seconds for up to 45 minutes. It allows 90 seconds
+after processing for automatic assignment before adding a missing build to
+NextPatcoTrain Internal Testers only. Success requires both group membership
+and active internal testing. Resolve any compliance or access issues in App
+Store Connect before resuming. External distribution is unchanged.
+
 ## Year-End 1.4 Release Gate
 
 Automated coverage in `YearBoundaryTests` verifies December 31, 2026 through

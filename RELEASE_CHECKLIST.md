@@ -7,6 +7,7 @@ Unchecked items are pending, not implicitly covered by an earlier build.
 
 - [ ] Record commit SHA, branch, marketing version and build number.
 - [ ] Verify app and extension versions match and the upload build number is unused.
+- [ ] Use the internal deployment workflow in OPERATIONS.md and record upload, processing and confirmed internal group access separately.
 - [ ] Record Xcode version, iOS versions, device models and test date.
 - [ ] Record known limitations and an owner for each unresolved release risk.
 

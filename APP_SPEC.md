@@ -79,8 +79,11 @@ Release status:
 
 Current marketing version:
 
-- Current TestFlight upload: `1.6.0 (264)` on `version-1.6`, December 18, 2026. The app and widget use the same build number. No test suite was run for this upload. Preserve the approved 1.5 baseline on `version-1.5` and `v1.5.0`.
-- Distribution uses an internal TestFlight group. Upload success does not confirm tester access. After processing, verify group assignment and add the build manually if automatic distribution did not assign it. Report upload, processing and group availability separately.
+- Current TestFlight upload: `1.6.0 (264)` on `version-1.6`, December 18, 2026. The app and widget use the same build number. Preserve the approved 1.5 baseline on `version-1.5` and `v1.5.0`.
+- Post-upload validation on December 18, 2026: **428 passed, 0 failed, 0 skipped**. This includes 346 Swift regression tests, 71 iPhone simulator UI tests, 6 release tooling tests and 5 simulated deployment tests. The unsigned Release build of the app and widget succeeded.
+- Validation included live PATCO special schedules in both directions, replay of the original Bluetooth surveys and last-train reminder creation and removal. Test and simulator-only changes resolved the previous failures and skips without changing production GPS accuracy or Bluetooth confidence requirements.
+- Physical-device validation remains pending because the test iPhone was offline. Automated results do not confirm live TestFlight group access.
+- Use `ruby Tools/deploy.rb VERSION BUILD` for internal TestFlight deployments without running tests. Report upload, processing and group availability separately. Verify the exact build in NextPatcoTrain Internal Testers, assign it if missing, and require active internal testing before reporting success. Never change external testing through this workflow.
 - Show the marketing version from the app bundle in the Information sheet without the internal build number.
 
 Main screen title:

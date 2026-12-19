@@ -26,11 +26,10 @@ Next PATCO Train is an unofficial schedule app and is not affiliated with or end
 
 What's New in This Version:
 --------------------------
-- Explore new guides for all 14 PATCO stations, with addresses, directions, accessibility information and nearby destinations.
-- Check parking fees, payment options and time limits before you drive. Open official lot maps without leaving the app.
-- Spot the recommended train more easily with refreshed departure cards and a redesigned Home Screen widget.
-- See more departure times at a glance on the Lock Screen, with fewer icons competing for space.
-- Find trip planning tools, help and official resources more easily with updated layouts across the app.
+- Updated design throughout the app and widgets.
+- Expanded information for all 14 PATCO stations, including parking, accessibility and transit connections.
+- Clearer departure times and leave-by guidance.
+- Improved trip planning and easier access to helpful information.
 
 Keywords:
 --------

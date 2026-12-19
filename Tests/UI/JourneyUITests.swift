@@ -88,14 +88,21 @@ final class JourneyUITests: XCTestCase {
         info.tap()
         let pdf = app.buttons["PATCO alert instructions (PDF)"]
         reveal(pdf, maximumSwipes: 15)
-        reveal(app.staticTexts["Schedule status"], bottom: 0.60)
         attachScreen("InformationAlerts")
         pdf.tap()
         let close = app.buttons["Close alert instructions"]
         XCTAssertTrue(close.waitForExistence(timeout: 5))
         attachScreen("AlertPDF")
         close.tap()
-        app.buttons["Sign up for text alerts"].tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        let signup = app.buttons["Sign up for text alerts"]
+        reveal(signup)
+        // XCTest can report an element under the translucent header as hittable.
+        if signup.frame.minY < app.frame.height * 0.2 {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+                .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)))
+        }
+        signup.tap()
         XCTAssertTrue(app.staticTexts["PATCOWEEKEND"].waitForExistence(timeout: 5))
         attachScreen("SignupAlerts")
         reveal(app.buttons["Manage or unsubscribe"])
@@ -961,6 +968,11 @@ final class JourneyUITests: XCTestCase {
     }
 
     func testLastTrainReminderCreateRemoveFlow() throws {
+        // Friday and Saturday can have continuous service. Exercise a future weekday.
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        let monday = try XCTUnwrap(calendar.nextDate(after: Date(), matching: DateComponents(hour: 18, weekday: 2), matchingPolicy: .nextTime))
+        app.launchEnvironment["PATCO_UI_EVENING"] = String(monday.timeIntervalSince1970)
         app.launchArguments = ["-hasSeenLocationPermissionExplanation", "YES"]
         app.launch()
         app.tabBars.buttons["Trip Planning"].tap()
@@ -983,11 +995,11 @@ final class JourneyUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [loaded], timeout: 30), .completed)
         if overnight.exists {
             XCTAssertFalse(disclosure.exists)
-            throw XCTSkip("Continuous overnight service has no last train before a break")
+            return XCTFail("Reminder fixture requires a service break")
         }
         if app.staticTexts["Scheduled departure has passed"].exists {
             XCTAssertFalse(disclosure.exists)
-            throw XCTSkip("Last scheduled departure has passed")
+            return XCTFail("Expected a future departure")
         }
         reveal(disclosure)
         disclosure.tap()
@@ -995,7 +1007,7 @@ final class JourneyUITests: XCTestCase {
         XCTAssertTrue(setReminder.waitForExistence(timeout: 5))
         if !setReminder.isEnabled {
             XCTAssertTrue(app.staticTexts["The leave-by time has passed for this travel allowance."].exists)
-            throw XCTSkip("Leave-by time has passed")
+            return XCTFail("Expected a future leave-by time")
         }
         reveal(setReminder)
         setReminder.tap()
@@ -1031,8 +1043,8 @@ final class JourneyUITests: XCTestCase {
         XCTAssertTrue(review.isHittable)
         let feedback = app.buttons["information.feedback"]
         XCTAssertTrue(feedback.exists)
-        XCTAssertGreaterThanOrEqual(review.frame.minY, feedback.frame.maxY)
-        XCTAssertLessThanOrEqual(review.frame.minY - feedback.frame.maxY, 12)
+        XCTAssertGreaterThanOrEqual(feedback.frame.minY, review.frame.maxY)
+        XCTAssertLessThanOrEqual(feedback.frame.minY - review.frame.maxY, 12)
         let patcoOnX = app.buttons["information.patcoOnX"]
         XCTAssertTrue(patcoOnX.exists)
         XCTAssertLessThan(patcoOnX.frame.maxY, feedback.frame.minY)
@@ -1125,8 +1137,12 @@ final class JourneyUITests: XCTestCase {
         XCTAssertFalse(app.alerts.firstMatch.exists, "Opening diagnostics must not request Bluetooth permission")
         let includeBluetooth = app.switches["survey.includeBluetooth"]
         XCTAssertTrue(includeBluetooth.exists)
-        includeBluetooth.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
-        XCTAssertEqual(includeBluetooth.value as? String, "0")
+        reveal(includeBluetooth)
+        XCTAssertEqual(includeBluetooth.value as? String, "1")
+        includeBluetooth.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+            .withOffset(CGVector(dx: -24, dy: 0)).tap()
+        expectation(for: NSPredicate(format: "value == %@", "0"), evaluatedWith: includeBluetooth)
+        waitForExpectations(timeout: 5)
         start.tap()
         XCTAssertEqual(start.label, "Stop survey")
         let networkUpdated = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Cellular path" )).firstMatch

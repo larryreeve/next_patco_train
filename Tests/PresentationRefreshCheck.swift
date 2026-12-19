@@ -99,15 +99,16 @@ struct PresentationRefreshCheck {
         // UI and intent code cannot run in this command-line harness; guard their wiring too.
         let main = try SourceInspection.home()
         XCTAssertTrue(main.contains("Time to station unavailable") && main.contains("Updating drive time"))
-        let home = main.components(separatedBy: "struct HomeScreenContent: View")[1]
-            .components(separatedBy: "struct PATCOHomeBackground: View")[0]
+        let home = try XCTUnwrap(main.components(separatedBy: "private var departures: some View").dropFirst().first)
+            .components(separatedBy: "private var tripPlanning: some View")[0]
         XCTAssertTrue(home.components(separatedBy: "ScrollView {").count == 2,
                      "Main screen must use one vertical scroll area instead of clipping departures in a nested panel")
         XCTAssertTrue(main.contains(".padding(.bottom, 16)"))
         let row = try String(contentsOfFile: "NextPATCOTrain/DepartureListView.swift", encoding: .utf8)
         XCTAssertTrue(row.contains("guard isPrimaryLikelyDeparture, let deadline = catchStatus?.leaveByDate") && !row.contains("Next likely train"))
-        XCTAssertTrue(row.contains("isPrimaryLikelyDeparture ? .caption.weight(.bold)"))
-        XCTAssertTrue(row.contains("catchStatus.isLikelyToCatch && !isPrimaryLikelyDeparture"))
+        XCTAssertTrue(row.contains("isPrimaryLikelyDeparture ? .subheadline.weight(.bold) : .footnote.weight(.bold)"))
+        XCTAssertTrue(row.contains(".foregroundStyle(catchStatus.foregroundColor)"))
+        XCTAssertTrue(row.contains(".background(catchStatus.backgroundColor, in: Capsule())"))
         XCTAssertEqual(row.components(separatedBy: "showsUrgentLeaveCountdown").count - 1, 2,
                        "Only the wording should depend on the 15-minute threshold")
         XCTAssertTrue(row.contains("showsUrgentLeaveCountdown ? status.leaveCountdownText(at: now) : status.primaryGuidanceText"))

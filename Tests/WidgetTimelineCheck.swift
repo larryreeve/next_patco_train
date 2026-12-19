@@ -137,7 +137,8 @@ struct WidgetTimelineCheck {
             .components(separatedBy: "private var departureRowSpacing")[0]
         XCTAssertTrue(limits.contains("default:\n            3"))
         XCTAssertFalse(widgetSource.contains("Text(\"PATCO\")"))
-        XCTAssertFalse(widgetSource.contains("Text(\"Next PATCO Train\")"))
+        let homeWidget = try! String(contentsOfFile: "NextPATCOTrainWidget/HomeWidgetView.swift", encoding: .utf8)
+        XCTAssertFalse(homeWidget.contains("Text(\"Next PATCO Train\")"))
         XCTAssertTrue(widgetSource.contains(".lineLimit(small ? 2 : 1)"))
         XCTAssertTrue(widgetSource.contains("routeRevision: small ? nil : entry.routeRevision"))
         let appSource = try! SourceInspection.home()
