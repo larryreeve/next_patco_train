@@ -53,6 +53,13 @@ Unchecked items are pending, not implicitly covered by an earlier build.
   elapsed time; flag blank, frozen or wrong-route displays before release.
 
 - [ ] Test Home Screen and Lock Screen widgets independently, including Lock Screen-only installation.
+- [ ] On an iPhone with expired leave-by guidance, tap the Home Screen footer.
+  Confirm the refresh icon becomes an hourglass immediately, then returns to
+  the arrow on completion. Repeat using the header arrow, including a slow
+  or failed refresh. Record both interactions on the same build.
+- [ ] Confirm three Lock Screen times fit without an ellipsis across midnight
+  (two late departures, then one next-day departure). Check the weekday,
+  12/24-hour settings, and VoiceOver dates against the app.
 - [ ] Exercise refresh, route reversal and travel-mode changes repeatedly; compare
   committed route revisions, reachability and displayed departures with the app.
 - [ ] Confirm stale guidance expires without requiring a fresh GPS response.

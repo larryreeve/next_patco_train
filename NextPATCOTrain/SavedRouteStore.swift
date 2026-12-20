@@ -41,9 +41,18 @@ final class SavedRouteStore {
     private let defaults: UserDefaults
     private(set) var routes: [SavedRoute]
     private(set) var shortcutsEnabled: Bool
+    private(set) var needsRouteSelection: Bool
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        // Older installs may have favorites (even an empty list) but no selection flag.
+        let initialized = defaults.object(forKey: Self.defaultsInitializedKey) as? Bool
+            ?? (defaults.object(forKey: Self.storageKey) != nil)
+        needsRouteSelection = !initialized
+        if !initialized {
+            // Editing favorites alone must not confirm the displayed example on relaunch.
+            defaults.set(false, forKey: Self.defaultsInitializedKey)
+        }
         shortcutsEnabled = defaults.object(forKey: SavedRoutesFeature.enabledKey) as? Bool ?? true
         let decoded = defaults.data(forKey: Self.storageKey).flatMap {
             try? JSONDecoder().decode([SavedRoute].self, from: $0)
@@ -66,22 +75,10 @@ final class SavedRouteStore {
         defaults.set(enabled, forKey: SavedRoutesFeature.enabledKey)
     }
 
-    func initializeDefaultRoutesIfNeeded(stations: [Station]) {
-        guard !defaults.bool(forKey: Self.defaultsInitializedKey) else { return }
-        // An existing empty collection can represent a deliberate deletion.
-        // Never replace it (or corrupt stored data) with starter routes.
-        guard defaults.object(forKey: Self.storageKey) == nil, routes.isEmpty else {
-            defaults.set(true, forKey: Self.defaultsInitializedKey)
-            return
-        }
-        guard let homeOrigin = stations.first(where: { $0.name == "Lindenwold" }),
-              let homeDestination = stations.first(where: { $0.name == "15/16th and Locust" }) else { return }
-        routes = [
-            SavedRoute(id: UUID(), name: "Home", originId: homeOrigin.id, destinationId: homeDestination.id),
-            SavedRoute(id: UUID(), name: "Work", originId: homeDestination.id, destinationId: homeOrigin.id)
-        ]
-        persist()
+    func finishRouteSelection() {
+        guard needsRouteSelection else { return }
         defaults.set(true, forKey: Self.defaultsInitializedKey)
+        needsRouteSelection = false
     }
 
     func savedRoute(originId: String?, destinationId: String?) -> SavedRoute? {
@@ -115,6 +112,7 @@ final class SavedRouteStore {
             routes.append(updated)
         }
         persist()
+        finishRouteSelection()
         return true
     }
 

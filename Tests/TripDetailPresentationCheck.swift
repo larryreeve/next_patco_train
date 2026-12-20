@@ -89,6 +89,10 @@ struct TripDetailPresentationCheck {
             progress.detectedStationIds = [origin.id]
             XCTAssertTrue(snapshot().isWaitingForDeparture(at: departure.departureDate),
                           "Being at the boarding station is not evidence of departure")
+            XCTAssertNil(snapshot().nextStop(at: departure.departureDate))
+            XCTAssertNil(snapshot().stationListLocationStatus(at: departure.departureDate))
+            XCTAssertNil(snapshot().destinationEstimate(at: departure.departureDate))
+            XCTAssertFalse(snapshot().stopCountTitle(at: departure.departureDate).contains("remaining"))
             progress = TripLocationProgress()
             var bluetooth = snapshot()
             let priorStop = stops[1]

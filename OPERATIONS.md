@@ -354,6 +354,16 @@ PATCO_VERIFY_LIVE_SCHEDULES=1 xcrun swift test --disable-swift-testing --filter 
 
 ## Bluetooth station survey
 
+For release checks, set `PATCO_BLUETOOTH_SURVEY_DIR` to the local folder
+containing the original bluetooth-survey-*.jsonl files for 1130, 1201,
+1202 and 1207 (13 files). The release runner inherits this variable.
+Without it, the optional replay is skipped and needs review. Keep the raw
+surveys outside the repository. To run just the replay with the variable set:
+
+```sh
+swift test --disable-swift-testing --filter BluetoothStationEvidenceTests.testReplaySuppliedSurveys
+```
+
 Information > enable Diagnostics by tapping the title five times > Bluetooth & cellular survey.
 Network monitoring begins only after Start survey; optional Bluetooth scanning also
 requires Bluetooth authorization. This research

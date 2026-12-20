@@ -43,9 +43,7 @@ struct TripDetailPresentation {
     }
 
     func destinationEstimate(at date: Date) -> TripLocationProgress.ArrivalEstimate? {
-        guard hasTripProgress, session?.isActive(at: date) == true,
-            !departure.isRemovedBySpecialSchedule
-        else { return nil }
+        guard showsRideProgress(at: date) else { return nil }
         var scheduled: [Station.ID: Date] = [:]
         for stop in stops {
             scheduled[stop.station.id] = PATCOScheduleStore.scheduleDate(
@@ -107,27 +105,25 @@ struct TripDetailPresentation {
     }
 
     func displayedMapPosition(at date: Date = Date()) -> TripLocationProgress.MapPosition? {
-        guard hasTripProgress else { return nil }
+        guard hasTripProgress, !isWaitingForDeparture(at: date) else { return nil }
         return progress.mapPosition(stations: stops.map(\.station), geometry: PATCOTrackGeometry.bundled, now: date)
     }
 
     func trackingStatusText(at date: Date) -> String? {
-        guard hasTripProgress, session?.isActive(at: date) == true,
-              date >= departure.departureDate, !departure.isRemovedBySpecialSchedule else { return nil }
+        guard showsRideProgress(at: date) else { return nil }
         if destinationEstimate(at: date) == nil { return "Location unavailable · Showing scheduled arrival" }
         return showsEstimatedProgress(at: date) || !progressIsCurrent(at: date) ? "Progress estimated" : nil
     }
 
     func stationListLocationStatus(at date: Date) -> String? {
-        guard hasTripProgress, session?.isActive(at: date) == true,
-              date >= departure.departureDate, !departure.isRemovedBySpecialSchedule,
+        guard showsRideProgress(at: date),
               displayedMapPosition(at: date)?.isFreshGPS != true else { return nil }
         if let station = progress.arrivalAnchorStationId,
            detectedStationIds.contains(station), let observed = progress.arrivalAnchorAt,
            (0...TripArrivalEstimatePolicy.gpsMaximumAge).contains(date.timeIntervalSince(observed)) {
             return nil
         }
-        if destinationEstimate(at: date) != nil || showsEstimatedProgress(at: date) {
+        if nextStop(at: date) != nil || destinationEstimate(at: date) != nil || showsEstimatedProgress(at: date) {
             return "Location unavailable · Progress estimated"
         }
         return "Location unavailable · Showing scheduled times"
@@ -169,14 +165,20 @@ struct TripDetailPresentation {
               !departure.isRemovedBySpecialSchedule else { return false }
         if let exit = progress.observedDepartureTimes?[departure.origin.id], exit <= date { return true }
         if progress.inferredStationIds?.contains(departure.origin.id) == true { return true }
+        let completed = completedStationIds
         return scheduledStops.contains {
-            completedStationIds.contains($0.station.id) || hasBluetoothSighting(for: $0, at: date)
+            completed.contains($0.station.id) || hasBluetoothSighting(for: $0, at: date)
         }
     }
 
     func isWaitingForDeparture(at date: Date) -> Bool {
         hasTripProgress && session?.isActive(at: date) == true && date >= departure.departureDate
             && !departure.isRemovedBySpecialSchedule && !isUnderway(at: date)
+    }
+
+    // Seeing the origin alone doesn't mean the train has left.
+    private func showsRideProgress(at date: Date) -> Bool {
+        date >= departure.departureDate && isUnderway(at: date)
     }
 
     var scheduledStops: [TripDetailStop] {
@@ -214,16 +216,12 @@ struct TripDetailPresentation {
     }
 
     func arrivalUnavailableText(at date: Date) -> String? {
-        guard hasTripProgress, session?.isActive(at: date) == true,
-              date >= departure.departureDate, !departure.isRemovedBySpecialSchedule,
-              destinationEstimate(at: date) == nil else { return nil }
+        guard showsRideProgress(at: date), destinationEstimate(at: date) == nil else { return nil }
         return "ETA unavailable · Waiting for location"
     }
 
     func nextStop(at date: Date) -> TripDetailStop? {
-        guard date >= departure.departureDate, hasTripProgress,
-            session?.isActive(at: date) == true,
-            !departure.isRemovedBySpecialSchedule,
+        guard showsRideProgress(at: date),
             let index = stops.lastIndex(where: {
                 displayedPassedStationIds(at: date).contains($0.station.id)
                     || hasBluetoothSighting(for: $0, at: date)
@@ -242,7 +240,8 @@ struct TripDetailPresentation {
         guard let next = nextStop(at: date),
               let index = stops.firstIndex(where: { $0.id == next.id }), index > 0 else { return nil }
         let preceding = stops[index - 1]
-        if nextStopLabel(at: date) == "Next stop", detectedStationIds.contains(preceding.station.id) {
+        if nextStopLabel(at: date) == "Next stop", detectedStationIds.contains(preceding.station.id),
+           stationListLocationStatus(at: date) == nil {
             return "Next stop"
         }
         return "Next expected stop"
@@ -260,7 +259,7 @@ struct TripDetailPresentation {
     }
 
     func stopCountTitle(at now: Date) -> String {
-        if hasTripProgress, session?.isActive(at: now) == true, now >= departure.departureDate {
+        if showsRideProgress(at: now) {
             if !bluetoothDetectedStations.isEmpty { return "Stops" }
             let count = scheduledStops.filter { !displayedPassedStationIds(at: now).contains($0.station.id) }.count
             return count == 1 ? "1 stop remaining" : "\(count) stops remaining"
@@ -319,11 +318,7 @@ struct TripDetailPresentation {
         for stop: TripDetailStop,
         estimate: TripLocationProgress.ArrivalEstimate?, at date: Date
     ) -> String? {
-        guard date >= departure.departureDate, hasTripProgress,
-            session?.isActive(at: date) == true,
-            !departure.isRemovedBySpecialSchedule
-        else { return nil }
-        guard let estimate,
+        guard let estimate, showsRideProgress(at: date),
             let scheduled = PATCOScheduleStore.scheduleDate(
                 serviceDate: departure.serviceDate,
                 timeString: stop.stopTime.arrival, isSpecialSchedule: departure.isSpecialSchedule,

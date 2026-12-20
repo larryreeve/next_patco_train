@@ -8,8 +8,8 @@ struct HomeDeparturesSection: View {
     private func departuresHeader(at now: Date) -> HomeDeparturesHeader {
         HomeDeparturesHeader(
             stationName: model.route.selectedStation(model.route.originId)?.name.replacingOccurrences(of: " and ", with: " & "),
+            isExampleRoute: model.savedRouteStore.needsRouteSelection,
             futureScheduleDateLabel: model.schedule.isViewingToday ? nil : model.schedule.selectedScheduleDateHeaderText,
-            scheduleFeedLastCheckedAt: model.schedule.store.scheduleFeedLastCheckedAt,
             currentReachabilityMode: model.reachability.currentReachabilityMode(at: now),
             reachabilityGuidance: model.reachability.reachabilityGuidance(at: now),
             allowsTravelGuidance: model.schedule.isViewingToday && !isOffline,
@@ -26,12 +26,7 @@ struct HomeDeparturesSection: View {
                 }
             },
             refresh: { Task { await model.refreshAll(forceSpecialScheduleRefresh: true, forceLocationRefresh: true) } },
-            selectMode: model.setReachabilityMode,
-            useAutomaticMode: {
-                guard let originId = model.route.originId else { return }
-                SharedReachabilityModeStore.useAutomatic(originId: originId)
-                model.refreshReachabilityModeSelection()
-            })
+            selectMode: model.setReachabilityMode)
     }
 
     var body: some View {
@@ -47,6 +42,13 @@ struct HomeDeparturesSection: View {
             && model.schedule.store.feed?.isExpired() == false
         let warningCheckDate = model.scenePhase == .active && !isOffline
             && canShowScheduleWarning && scheduleStatus != nil ? selectedDay : nil
+        let decision = isOffline || !model.schedule.isViewingToday ? nil : model.reachability.decision(at: now, schedule: specialScheduleSnapshot)
+        let statuses = departures.map { decision?.listCatchStatus(for: $0, at: now) }
+        let upcoming = departures.indices.filter {
+            departures[$0].departureDate >= now && !departures[$0].isRemovedBySpecialSchedule
+        }
+        let recommended = SharedTripState.firstRecommended(in: upcoming, at: now,
+            expiry: decision?.guidance?.recommendationExpiry) { statuses[$0]?.isLikelyToCatch == true }
         return VStack(alignment: .leading, spacing: 4) {
             departuresHeader(at: now)
 
@@ -113,22 +115,22 @@ struct HomeDeparturesSection: View {
                                 }
                             }
                         }
-                    } else if let reachabilityUnavailableMessage = model.reachability.reachabilityUnavailableMessage(at: now) {
+                    } else if let reachabilityUnavailableMessage = model.reachability.locationNotice(at: now) {
                         VStack(alignment: .leading, spacing: 7) {
                             Label(reachabilityUnavailableMessage, systemImage: "location.slash")
                                 .patcoMenuDescription()
                                 .foregroundStyle(Color.patcoSurfaceText.opacity(0.72))
                                 .fixedSize(horizontal: false, vertical: true)
 
-                            if model.locationProvider.authorizationStatus != .authorizedAlways
-                                && model.locationProvider.authorizationStatus != .authorizedWhenInUse {
-                                Button(model.reachability.reachabilityLocationActionTitle) {
-                                    model.performReachabilityLocationAction()
-                                }
-                                .patcoMenuTitle()
-                                .buttonStyle(PATCOSecondaryButtonStyle())
-                                .tint(Color.patcoAccent)
+                            Button(model.reachability.reachabilityLocationActionTitle) {
+                                model.performReachabilityLocationAction()
                             }
+                            .patcoMenuTitle()
+                            .buttonStyle(PATCOSecondaryButtonStyle())
+                            .tint(Color.patcoAccent)
+                            .disabled(model.isRefreshInProgress)
+                            .opacity(model.isRefreshInProgress ? 0 : 1)
+                            .accessibilityHidden(model.isRefreshInProgress)
                         }
                     }
                 }
@@ -178,7 +180,23 @@ struct HomeDeparturesSection: View {
                     .tint(Color.patcoAccent)
                 }
             } else {
-                departureRows(at: now, schedule: specialScheduleSnapshot)
+                if let mode = currentReachabilityMode, canShowScheduleWarning,
+                   let first = upcoming.first,
+                   model.schedule.patcoCalendar.isDate(departures[first].departureDate, inSameDayAs: now),
+                   upcoming.prefix(while: {
+                       model.schedule.patcoCalendar.isDate(departures[$0].departureDate, inSameDayAs: now)
+                   }).allSatisfy({ statuses[$0]?.isReachableForDisplay == false }) {
+                    Text(mode == .walking
+                         ? "You’re unlikely to catch any remaining trains today by walking."
+                         : "You’re unlikely to catch any remaining trains today by driving.")
+                        .patcoMenuDescription()
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 4)
+                        .accessibilityIdentifier("departures.allUnlikely")
+                }
+                departureRows(at: now, departures: departures, statuses: statuses, upcoming: upcoming, firstLikelyIndex: recommended,
+                              approximate: decision?.guidance?.hasFreshMapsEstimate(at: now) == false)
             }
         }
         .patcoSchedulePanel()
@@ -212,22 +230,18 @@ struct HomeDeparturesSection: View {
         model.applyCachedSpecialSchedules()
     }
 
-    private func departureRows(at now: Date, schedule: SpecialScheduleSnapshot) -> some View {
-        let presentation = model.reachability
-        let departures = presentation.visibleDepartures(at: now)
-        let decision = isOffline || !presentation.isViewingToday ? nil : presentation.decision(at: now, schedule: schedule)
-        let statuses = departures.map { decision?.listCatchStatus(for: $0, at: now) }
-        let upcoming = departures.indices.filter {
-            departures[$0].departureDate >= now && !departures[$0].isRemovedBySpecialSchedule
-        }
-        let firstLikelyIndex = SharedTripState.firstRecommended(in: upcoming, at: now,
-            expiry: decision?.guidance?.recommendationExpiry) { statuses[$0]?.isLikelyToCatch == true }
+    private func departureRows(at now: Date, departures: [Departure], statuses: [TrainCatchStatus?],
+                               upcoming: [Int], firstLikelyIndex: Int?, approximate: Bool) -> some View {
         let nextTrains = upcoming.prefix(3)
-        let lastFeaturedIndex = max(nextTrains.last ?? -1, firstLikelyIndex ?? -1)
+        let followsUnlikely = firstLikelyIndex.flatMap { first in
+            upcoming.last { $0 < first }
+        }.map { statuses[$0]?.isReachableForDisplay == false } ?? false
+        let lastUnlikely = upcoming.last { statuses[$0]?.isReachableForDisplay == false }
+        let lastFeaturedIndex = max(nextTrains.last ?? -1, firstLikelyIndex ?? -1, lastUnlikely ?? -1)
         let laterStartIndex = model.schedule.isViewingToday
             ? upcoming.first { $0 > lastFeaturedIndex } : nil
 
-        return LazyVStack(spacing: 7) {
+        return LazyVStack(spacing: 8) {
             ForEach(Array(departures.enumerated()), id: \.element.id) { index, departure in
                 if index == laterStartIndex, index > 0 {
                     laterDeparturesDivider
@@ -235,6 +249,7 @@ struct HomeDeparturesSection: View {
                 let showsTimingGuidance = index <= lastFeaturedIndex
                     && departure.departureDate >= now && !departure.isRemovedBySpecialSchedule
                 DepartureRow(
+                    approximate: approximate,
                     departure: departure,
                     lineStations: model.schedule.store.stations,
                     catchStatus: showsTimingGuidance ? statuses[index] : nil,
@@ -242,6 +257,7 @@ struct HomeDeparturesSection: View {
                     showsCountdown: model.schedule.isViewingToday
                         && (showsTimingGuidance || departure.departureDate < now),
                     isPrimaryLikelyDeparture: index == firstLikelyIndex,
+                    followsUnlikelyDeparture: index == firstLikelyIndex && followsUnlikely,
                     now: now,
                     onSelect: {
                         model.selectedDeparture = departure
@@ -260,7 +276,7 @@ struct HomeDeparturesSection: View {
             Text("Later departures")
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(Color.patcoSurfaceText.opacity(0.76))
-                .lineLimit(1)
+                .layoutPriority(1)
             Rectangle()
                 .fill(Color.patcoSurfaceText.opacity(0.14))
                 .frame(height: 1)
@@ -279,14 +295,10 @@ struct HomeDeparturesSection: View {
                     model.schedule.isScheduleRecoveryRefreshing = false
                 }
             } label: {
-                if model.schedule.isScheduleRecoveryRefreshing {
-                    HStack(spacing: 8) {
-                        ProgressView()
-                            .controlSize(.small)
-                        Text("Refreshing Schedule...")
-                    }
-                } else {
-                    Text("Refresh Schedule")
+                HStack(spacing: 8) {
+                    PATCORefreshIcon(busy: model.schedule.isScheduleRecoveryRefreshing)
+                        .tint(.white)
+                    Text("Refresh schedule")
                 }
             }
             .buttonStyle(PATCOPrimaryButtonStyle())

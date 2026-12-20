@@ -7,6 +7,9 @@ struct TripStopTimeline<DestinationAction: View>: View {
     let onOpenStationInformation: (StationInformationDestination) -> Void
     @ViewBuilder var destinationAction: () -> DestinationAction
 
+    @State private var initialStationID: Station.ID?
+    @State private var showsEarlierStops = false
+
     var body: some View {
         LiveTimeline(interval: 30) { now in
             VStack(alignment: .leading, spacing: 12) {
@@ -16,18 +19,17 @@ struct TripStopTimeline<DestinationAction: View>: View {
                     .patcoMenuDescription()
                     .fixedSize(horizontal: false, vertical: true)
 
-                if let status = presentation.stationListLocationStatus(at: now) {
-                    Label(status, systemImage: "location.slash")
-                        .patcoMenuDescription()
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("trip.stops.locationStatus")
-                }
-
                 let estimate = presentation.destinationEstimate(at: now)
                 let passed = presentation.displayedPassedStationIds(at: now)
                 let rows = presentation.timelineStations(on: lineStations)
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(rows) { row in
+                    let start = showsEarlierStops ? 0 : rows.firstIndex { $0.station.id == initialStationID } ?? 0
+                    if start > 0 {
+                        Button("Show earlier stations (\(start))") { showsEarlierStops = true }
+                            .foregroundStyle(Color.patcoWine)
+                            .frame(minHeight: 44)
+                    }
+                    ForEach(rows.dropFirst(start)) { row in
                         let station = row.station
                         let isDestination = station.id == presentation.departure.destination.id
                         let wasPassed = passed.contains(station.id)
@@ -62,6 +64,14 @@ struct TripStopTimeline<DestinationAction: View>: View {
                         }
                     }
                 }
+                .onAppear {
+                    // Pin the opening row once; progress updates must not shift a scrolling list.
+                    guard initialStationID == nil else { return }
+                    let prior = presentation.stops.prefix { $0.id != presentation.nextStop(at: now)?.id }
+                    let observed = prior.last { presentation.detectedStationIds.contains($0.station.id) }
+                    let anchor = presentation.nextStop(at: now) == nil ? nil : observed ?? prior.last
+                    initialStationID = anchor?.station.id ?? rows.first?.station.id
+                }
                 .padding(.vertical, 10)
                 .padding(.horizontal, 18)
                 .background(Color.patcoRow, in: RoundedRectangle(cornerRadius: 8))
@@ -69,33 +79,9 @@ struct TripStopTimeline<DestinationAction: View>: View {
         }
     }
     private func stopsHeading(at now: Date) -> some View {
-        let count = Text(presentation.stopCountTitle(at: now))
+        Text(presentation.nextStop(at: now) == nil ? presentation.stopCountTitle(at: now) : "Stops")
             .font(.headline.bold())
             .foregroundStyle(Color.patcoSurfaceText)
-        return Group {
-            if let stop = presentation.nextStop(at: now),
-               let label = presentation.nextStopSummaryLabel(at: now) {
-                let alreadyShowsEstimate = presentation.stationListLocationStatus(at: now)
-                    == "Location unavailable · Progress estimated"
-                let shortLabel = label == "Next stop" || alreadyShowsEstimate ? "Next" : "Expected next"
-                let next = Text("\(shortLabel): \(stop.station.name)")
-                    .font(.callout.weight(.semibold))
-                    .foregroundStyle(Color.patcoWine)
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        count.fixedSize()
-                        Spacer(minLength: 0)
-                        next.fixedSize()
-                    }
-                    VStack(alignment: .leading, spacing: 4) {
-                        count
-                        next.fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            } else {
-                count
-            }
-        }
     }
 }
 

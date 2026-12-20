@@ -45,6 +45,8 @@ struct NearbyStationsView: View {
     @State private var selectedStationInformation: StationInformationDestination?
     @State private var showsFullScreenMap = false
     @State private var fullScreenCamera: MapCameraPosition = .automatic
+    @State private var inlineDotSpacing: [Station.ID: CGFloat] = [:]
+    @State private var fullScreenDotSpacing: [Station.ID: CGFloat] = [:]
     @State private var initialCameraDistance: Double?
     @State private var initialFullScreenCameraDistance: Double?
     @State private var pendingPhoneRecenter = false
@@ -59,12 +61,14 @@ struct NearbyStationsView: View {
             LiveTimeline(interval: 5) { now in
                 let phone = PhoneLocationPresentation.current(locationProvider.currentLocation, now: now)
                 let ordered = PhoneLocationPresentation.orderedStations(stations, location: phone, now: now)
-                List {
+                ScrollViewReader { scroll in
+                  List {
                     PATCOBrandedSection {
                         stationMap(phone: phone, position: $camera)
                         .frame(height: 240)
                         .listRowInsets(EdgeInsets())
                         .accessibilityIdentifier("stations.map")
+                        .id("stations.map")
 
                         let locationLayout = dynamicTypeSize.isAccessibilitySize
                             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
@@ -109,69 +113,12 @@ struct NearbyStationsView: View {
                     }
                     PATCOBrandedSection(phone == nil ? "All stations" : "Stations by distance") {
                         ForEach(ordered) { station in
-                            VStack(alignment: .leading, spacing: 4) {
-                              HStack(spacing: 8) {
-                                Button {
-                                    selectedStation = station.id
-                                    camera = .region(MKCoordinateRegion(center: station.coordinate,
-                                        span: .init(latitudeDelta: 0.008, longitudeDelta: 0.008)))
-                                } label: {
-                                    Text(station.name)
-                                        .patcoMenuTitle()
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                                .buttonStyle(.borderless)
-                                .accessibilityLabel("Show \(station.name) on map")
-                                Spacer(minLength: 8)
-                                if let url = URL(string: station.url),
-                                   ["https", "http"].contains(url.scheme?.lowercased() ?? "") {
-                                    Button {
-                                        selectedStationInformation = StationInformationDestination(
-                                            station: station, url: url)
-                                    } label: {
-                                        PATCOMenuIndicator(symbol: "chevron.right")
-                                            .frame(width: 44, height: 44)
-                                            .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.borderless)
-                                    .accessibilityLabel("Station information for \(station.name)")
-                                    .accessibilityHint("Opens the station guide")
-                                    .accessibilityIdentifier("stations.information.\(station.name)")
-                                }
-                              }
-                                if let phone {
-                                    Text("\((phone.distance(from: station.location) / 1609.344).formatted(.number.precision(.fractionLength(1)))) mi straight-line distance")
-                                        .patcoMenuDescription()
-                                }
-                                HStack(spacing: 16) {
-                                    Button { openDirections(station, .walking) } label: {
-                                        HStack {
-                                            Label("Walk", systemImage: "figure.walk")
-                                            PATCOMenuIndicator(symbol: "arrow.up.right.square")
-                                        }
-                                            .frame(minHeight: 44)
-                                    }
-                                    .accessibilityLabel("Walking directions to \(station.name)")
-                                    .accessibilityHint("Leaves this app and opens Apple Maps")
-                                    Divider()
-                                        .frame(height: 22)
-                                    Button { openDirections(station, .driving) } label: {
-                                        HStack {
-                                            Label("Drive", systemImage: "car")
-                                            PATCOMenuIndicator(symbol: "arrow.up.right.square")
-                                        }
-                                            .frame(minHeight: 44)
-                                    }
-                                    .accessibilityLabel("Driving directions to \(station.name)")
-                                    .accessibilityHint("Leaves this app and opens Apple Maps")
-                                }
-                                .patcoMenuTitle()
-                                .buttonStyle(.borderless)
-                            }
+                            stationRow(station, phone: phone, scroll: scroll)
                         }
                     }
+                  }
+                  .scrollContentBackground(.hidden)
                 }
-                .scrollContentBackground(.hidden)
             }
             .navigationTitle("Stations & directions")
             .modifier(PATCOBrandedTabSurface())
@@ -226,6 +173,86 @@ struct NearbyStationsView: View {
         }
     }
 
+    private func stationRow(_ station: Station, phone: CLLocation?, scroll: ScrollViewProxy) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            let title = Text(station.name)
+                .patcoMenuTitle()
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let url = URL(string: station.url),
+               ["https", "http"].contains(url.scheme?.lowercased() ?? "") {
+                Button {
+                    selectedStationInformation = StationInformationDestination(station: station, url: url)
+                } label: {
+                    HStack(spacing: 8) {
+                        title
+                        PATCOMenuIndicator(symbol: "chevron.right")
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Station information for \(station.name)")
+                .accessibilityHint("Opens the station guide")
+                .accessibilityIdentifier("stations.information.\(station.name)")
+            } else {
+                title
+            }
+            if let phone {
+                Text("\((phone.distance(from: station.location) / 1609.344).formatted(.number.precision(.fractionLength(1)))) mi straight-line distance")
+                    .patcoMenuDescription()
+            }
+            Button {
+                showStation(station, position: $camera)
+                withAnimation { scroll.scrollTo("stations.map", anchor: .top) }
+            } label: {
+                Label("Show on map", systemImage: "mappin.and.ellipse")
+                    .patcoMenuTitle()
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Show \(station.name) on map")
+            ViewThatFits(in: .horizontal) {
+                if !dynamicTypeSize.isAccessibilitySize {
+                    HStack(spacing: 16) {
+                        directionButton(station, walking: true)
+                        Divider().frame(height: 22)
+                        directionButton(station, walking: false)
+                    }
+                    .fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    directionButton(station, walking: true)
+                    directionButton(station, walking: false)
+                }
+            }
+        }
+        .buttonStyle(.borderless)
+    }
+
+    private func directionButton(_ station: Station, walking: Bool) -> some View {
+        Button {
+            openDirections(station, walking ? .walking : .driving)
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: walking ? "figure.walk" : "car")
+                    .font(.system(size: 20))
+                    .frame(width: 26)
+                Text(walking ? "Walk" : "Drive")
+                    .fixedSize(horizontal: false, vertical: true)
+                PATCOMenuIndicator(symbol: "arrow.up.right.square")
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            }
+            .patcoMenuTitle()
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(walking ? "Walking directions to \(station.name)" : "Driving directions to \(station.name)")
+        .accessibilityHint("Leaves this app and opens Apple Maps")
+    }
+
     private func recenterPhone(position: Binding<MapCameraPosition>) {
         pendingPhoneRecenter = true
         centerOnPhone(position: position)
@@ -257,39 +284,89 @@ struct NearbyStationsView: View {
                         longitudeDelta: max(0.02, (east - west) * 1.4))))
     }
 
-    private func stationMap(phone: CLLocation?, position: Binding<MapCameraPosition>, fullScreen: Bool = false) -> some View {
-        Map(position: position, selection: $selectedStation) {
-            if trackCoordinates.count > 1 {
-                MapPolyline(coordinates: trackCoordinates)
-                    .stroke(Color.patcoAccent, lineWidth: 4)
-            }
-            ForEach(stations) { station in
-                Marker(station.name, systemImage: "tram.fill", coordinate: station.coordinate)
-                    .tint(Color.patcoWine)
-                    .tag(station.id)
-            }
-            if let phone {
-                MapCircle(center: phone.coordinate, radius: phone.horizontalAccuracy)
-                    .foregroundStyle(Color.blue.opacity(0.12))
-                Annotation("Your location", coordinate: phone.coordinate) {
-                    PhoneLocationMarker()
-                }
-                .annotationTitles(.hidden)
-            }
+    private func showStation(_ station: Station, position: Binding<MapCameraPosition>) {
+        pendingPhoneRecenter = false
+        selectedStation = station.id
+        position.wrappedValue = .region(MKCoordinateRegion(center: station.coordinate,
+            span: .init(latitudeDelta: 0.008, longitudeDelta: 0.008)))
+    }
+
+    private func compactDotSpacing(in proxy: MapProxy) -> [Station.ID: CGFloat] {
+        // Use screen spacing so tight stops separate naturally as either map zooms in.
+        let points = stations.compactMap { station in
+            proxy.convert(station.coordinate, to: .local).map { (station.id, $0) }
         }
-        .onMapCameraChange(frequency: .continuous) { context in
-            // Retain the first rendered zoom, not a later user pan or pinch.
-            if fullScreen {
-                if initialFullScreenCameraDistance == nil {
-                    initialFullScreenCameraDistance = context.camera.distance
+        var result: [Station.ID: CGFloat] = [:]
+        for (id, point) in points {
+            var spacing: CGFloat = 44
+            for (otherID, other) in points where otherID != id {
+                spacing = min(spacing, hypot(point.x - other.x, point.y - other.y))
+            }
+            if spacing < 44 { result[id] = max(5, floor(spacing)) }
+        }
+        return result
+    }
+
+    private func stationMap(phone: CLLocation?, position: Binding<MapCameraPosition>, fullScreen: Bool = false) -> some View {
+        MapReader { proxy in
+            let dotSpacing = fullScreen ? $fullScreenDotSpacing : $inlineDotSpacing
+            Map(position: position, selection: $selectedStation) {
+                let track = trackCoordinates
+                if track.count > 1 {
+                    MapPolyline(coordinates: track)
+                        .stroke(Color.white, lineWidth: 7)
+                    MapPolyline(coordinates: track)
+                        .stroke(Color.patcoAccent, lineWidth: 4)
                 }
-            } else {
-                renderedInlineRect = context.rect
-                if initialCameraDistance == nil {
-                    initialCameraDistance = context.camera.distance
+                ForEach(stations) { station in
+                    if let spacing = dotSpacing.wrappedValue[station.id], selectedStation != station.id {
+                        Annotation(station.name, coordinate: station.coordinate) {
+                            Button { showStation(station, position: position) } label: {
+                                let size = min(12, max(5, spacing - 1))
+                                Circle()
+                                    .fill(Color.patcoWine)
+                                    .overlay(Circle().strokeBorder(.white, lineWidth: 1))
+                                    .frame(width: size, height: size)
+                                    .frame(width: spacing, height: spacing)
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(station.name)
+                            .accessibilityHint("Zooms in on this station")
+                        }
+                        .annotationTitles(.hidden)
+                        .tag(station.id)
+                    } else {
+                        Marker(station.name, systemImage: "tram.fill", coordinate: station.coordinate)
+                            .tint(Color.patcoWine)
+                            .tag(station.id)
+                    }
+                }
+                if let phone {
+                    MapCircle(center: phone.coordinate, radius: phone.horizontalAccuracy)
+                        .foregroundStyle(Color.blue.opacity(0.12))
+                    Annotation("Your location", coordinate: phone.coordinate) {
+                        PhoneLocationMarker()
+                    }
+                    .annotationTitles(.hidden)
                 }
             }
-            if pendingPhoneRecenter { centerOnPhone(position: position) }
+            .onMapCameraChange(frequency: .continuous) { context in
+                let spacing = compactDotSpacing(in: proxy)
+                if dotSpacing.wrappedValue != spacing { dotSpacing.wrappedValue = spacing }
+                // Retain the first rendered zoom, not a later user pan or pinch.
+                if fullScreen {
+                    if initialFullScreenCameraDistance == nil {
+                        initialFullScreenCameraDistance = context.camera.distance
+                    }
+                } else {
+                    renderedInlineRect = context.rect
+                    if initialCameraDistance == nil {
+                        initialCameraDistance = context.camera.distance
+                    }
+                }
+                if pendingPhoneRecenter { centerOnPhone(position: position) }
+            }
         }
     }
 }
@@ -325,6 +402,12 @@ struct TripRouteMap<Speed: View>: View {
     @State private var inlineStationPoints: [String: CGPoint] = [:]
     @State private var expandedStationPoints: [String: CGPoint] = [:]
     @State private var fitsEntireRoute = false
+    @ScaledMetric(relativeTo: .footnote) private var labelSize: CGFloat = 13
+    @Environment(\.legibilityWeight) private var legibilityWeight
+
+    private var stationFont: UIFont {
+        .systemFont(ofSize: labelSize, weight: legibilityWeight == .bold ? .bold : .semibold)
+    }
     private var departure: Departure { presentation.departure }
     private var stops: [TripDetailStop] { presentation.stops }
 
@@ -340,14 +423,15 @@ struct TripRouteMap<Speed: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("Route map")
-                    .font(.headline.weight(.bold))
+                    .font(.headline)
                     .foregroundStyle(Color.patcoSurfaceText)
                 Spacer()
                 Button(action: expandRouteMap) {
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.callout.weight(.semibold))
                         .frame(width: 44, height: 44)
                 }
                 .tint(Color.patcoWine)
@@ -358,6 +442,7 @@ struct TripRouteMap<Speed: View>: View {
                         recenterMap()
                     } label: {
                         Image(systemName: cameraPosition.positionedByUser ? "location" : "location.fill")
+                            .font(.callout.weight(.semibold))
                             .frame(width: 44, height: 44)
                     }
                     .tint(Color.patcoWine)
@@ -378,13 +463,13 @@ struct TripRouteMap<Speed: View>: View {
                             recenterMap()
                         } label: {
                             Label("Recenter map", systemImage: "location.circle.fill")
-                                .font(.caption)
+                                .font(.footnote.weight(.semibold))
                                 .fixedSize(horizontal: false, vertical: true)
                                 .frame(minHeight: 44, alignment: .leading)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .foregroundStyle(.blue)
+                        .foregroundStyle(Color.patcoWine)
                         .accessibilityIdentifier("trip.map.yourLocation")
                         .accessibilityHint("Shows the route and your location")
                         .help("Show route and your location")
@@ -454,8 +539,11 @@ struct TripRouteMap<Speed: View>: View {
                         }
                         .annotationTitles(.hidden)
                     }
-                    if routeCoordinates.count > 1 {
-                        MapPolyline(coordinates: routeCoordinates)
+                    let route = routeCoordinates
+                    if route.count > 1 {
+                        MapPolyline(coordinates: route)
+                            .stroke(Color.white, lineWidth: 7)
+                        MapPolyline(coordinates: route)
                             .stroke(Color.patcoWine, lineWidth: 4)
                     }
 
@@ -590,13 +678,13 @@ struct TripRouteMap<Speed: View>: View {
                 path.addLine(to: CGPoint(x: anchor.x + label.connector.x - label.point.x,
                                         y: anchor.y + label.connector.y - label.point.y))
             }
-            .stroke(Color.patcoWine.opacity(0.65), lineWidth: 1)
+            .stroke(Color.primary, lineWidth: 1)
             Text(label.name)
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(Color.patcoWine)
+                .font(Font(stationFont))
+                .foregroundStyle(Color(uiColor: .label))
                 .padding(.horizontal, 4)
                 .padding(.vertical, 2)
-                .background(Color.patcoRow, in: RoundedRectangle(cornerRadius: 4))
+                .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 4))
                 .fixedSize()
                 .position(x: anchor.x + label.frame.midX - label.point.x,
                           y: anchor.y + label.frame.midY - label.point.y)
@@ -612,22 +700,31 @@ struct TripRouteMap<Speed: View>: View {
         let selected = stops.first { $0.station.id == selectedStopID }
         let priorities = [selected, stops.first, stops.last, stops.first { $0.station.id == nextID }].compactMap { $0 }
         let prioritized = priorities + stops
+        let priorityIDs = Set(priorities.map(\.station.id))
+        let font = stationFont
         let markers = stationPoints.values.map { CGRect(x: $0.x - 10, y: $0.y - 20, width: 20, height: 28) }
         var placed: [String: StationLabel] = [:]
         var seen = Set<String>()
         for stop in prioritized {
             let id = stop.station.id
             guard seen.insert(id).inserted, let point = stationPoints[id], bounds.contains(point) else { continue }
+            // As zoom separates nearby markers, restore their secondary labels.
+            let important = priorityIDs.contains(id)
+            if !important && stationPoints.contains(where: { otherID, other in
+                otherID != id && hypot(other.x - point.x, other.y - point.y) < 44
+            }) { continue }
             let name = stop.station.name
-            let width = ceil((name as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: 11, weight: .semibold)]).width) + 12
-            let height: CGFloat = 20
+            let width = ceil((name as NSString).size(withAttributes: [.font: font]).width) + 12
+            let height = ceil(font.lineHeight) + 6
             let offsets: [(CGFloat, CGFloat)] = [
-                (-width / 2, 9), (13, -10), (-width - 13, -10), (-width / 2, -42),
+                (-width / 2, 10), (13, -height / 2), (-width - 13, -height / 2), (-width / 2, -height - 22),
                 (12, 10), (-width - 12, 10)
             ]
-            let isEndpoint = id == stops.first?.station.id || id == stops.last?.station.id
-            for (x, y) in offsets + (isEndpoint ? [(-width / 2, -66), (-width / 2, 34)] : []) {
-                let frame = CGRect(x: point.x + x, y: point.y + y, width: width, height: height)
+            let fallback: [(CGFloat, CGFloat)] = important
+                ? [(-width / 2, -height - 46), (-width / 2, 34)] : []
+            for (x, y) in offsets + fallback {
+                let left = min(max(point.x + x, bounds.minX), bounds.maxX - width)
+                let frame = CGRect(x: left, y: point.y + y, width: width, height: height)
                 guard bounds.contains(frame),
                       !markers.contains(where: { $0.intersects(frame) }),
                       !placed.values.contains(where: { $0.frame.insetBy(dx: -3, dy: -3).intersects(frame) }) else { continue }

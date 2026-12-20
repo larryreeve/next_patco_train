@@ -5,22 +5,33 @@ import SwiftUI
 import WidgetKit
 import AppIntents
 
+private func scheduledTime(_ date: Date, relativeTo other: Date, since update: Date) -> String {
+    let calendar = PATCOClock.calendar
+    let time = PATCOClock.timeText(date, relativeTo: other)
+    guard !calendar.isDate(date, inSameDayAs: update) else { return time }
+    let day = PATCOClock.formattedTime(date, format: "EEE", timeZone: calendar.timeZone)
+    return "\(day) \(time)"
+}
+
 struct PATCOTripLiveActivityWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: PATCOTripActivityAttributes.self) { context in
             PATCOTripLiveActivityView(context: context)
-                .activityBackgroundTint(Color.patcoHeader)
+                .activityBackgroundTint(Color.patcoLiveActivityBackground)
                 .activitySystemActionForegroundColor(Color.patcoGold)
                 .widgetURL(context.attributes.deepLinkURL)
         } dynamicIsland: { context in
-            DynamicIsland {
+            let event = ScheduledEvent(context)
+            return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(context.attributes.originName)
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(.white.opacity(0.72))
                             .lineLimit(1)
-                        Text(PATCOClock.timeText(context.state.departureDate, relativeTo: context.state.arrivalDate))
+                        Text("Dep. \(scheduledTime(context.state.departureDate, relativeTo: context.state.arrivalDate, since: context.state.lastUpdated))")
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
                             .font(.headline.monospacedDigit().weight(.bold))
                             .foregroundStyle(.white)
                     }
@@ -32,7 +43,9 @@ struct PATCOTripLiveActivityWidget: Widget {
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(.white.opacity(0.72))
                             .lineLimit(1)
-                        Text("Arrives \(PATCOClock.timeText(context.state.arrivalDate, relativeTo: context.state.departureDate))")
+                        Text("Arr. \(scheduledTime(context.state.arrivalDate, relativeTo: context.state.departureDate, since: context.state.lastUpdated))")
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
                             .font(.headline.monospacedDigit().weight(.bold))
                             .foregroundStyle(.white)
                     }
@@ -52,38 +65,65 @@ struct PATCOTripLiveActivityWidget: Widget {
                     }
                 }
             } compactLeading: {
-                HStack(spacing: 3) {
-                    Image(systemName: "tram.fill")
-                        .font(.caption.weight(.bold))
-                    Text(context.isStale && ScheduledTripExpiration.hasExpired(arrivalDate: context.state.arrivalDate) ? "Ended" : shortTimeText(context.state.departureDate))
-                        .font(.caption2.monospacedDigit().weight(.bold))
-                        .minimumScaleFactor(0.8)
+                if event.ended {
+                    Text("Ended")
+                } else {
+                    Text(event.arrival ? "Arrives" : "Departs")
+                        .font(.caption2.bold())
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                        .foregroundStyle(Color.patcoGold)
+                        .accessibilityLabel(event.label)
                 }
-                .foregroundStyle(Color.patcoGold)
             } compactTrailing: {
-                EmptyView()
+                if !event.ended {
+                    Text(event.time)
+                        .font(.caption2.monospacedDigit().bold())
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
             } minimal: {
-                Text(context.isStale && ScheduledTripExpiration.hasExpired(arrivalDate: context.state.arrivalDate) ? "Ended" : shortTimeText(context.state.departureDate))
-                    .font(.system(size: 11, weight: .bold, design: .rounded))
-                    .monospacedDigit()
-                    .minimumScaleFactor(0.8)
-                .foregroundStyle(Color.patcoGold)
+                if event.ended {
+                    Text("Ended").font(.caption2).minimumScaleFactor(0.7)
+                } else {
+                    VStack(spacing: 0) {
+                        Text(event.arrival ? "Arrives" : "Departs")
+                        Text(event.shortTime).monospacedDigit()
+                    }
+                    .font(.system(size: 9, weight: .bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .foregroundStyle(Color.patcoGold)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(event.label), \(event.time)")
+                }
             }
             .widgetURL(context.attributes.deepLinkURL)
         }
     }
 
-    private func departureTimeText(_ date: Date) -> String {
-        PATCOClock.timeText(date)
-    }
+    private struct ScheduledEvent {
+        let ended: Bool
+        let arrival: Bool
+        let time: String
+        let shortTime: String
+        var label: String { arrival ? "Scheduled arrival" : "Scheduled departure" }
 
-    private func shortTimeText(_ date: Date) -> String {
-        PATCOClock.formattedTime(date, format: "h:mm", timeZone: PATCOClock.calendar.timeZone)
-            + PATCOClock.timeZoneSuffix(date)
-    }
-
-    private func arrivalTimeText(_ date: Date) -> String {
-        "Arrives \(PATCOClock.timeText(date))"
+        init(_ context: ActivityViewContext<PATCOTripActivityAttributes>) {
+            let state = context.state
+            ended = context.isStale && ScheduledTripExpiration.hasExpired(arrivalDate: state.arrivalDate)
+            // Evaluate only when ActivityKit renders. This selects a timetable event, not trip progress.
+            arrival = ScheduledDeparturePresentation.hasDeparted(
+                departureDate: state.departureDate, isStale: context.isStale)
+            let date = arrival ? state.arrivalDate : state.departureDate
+            let other = arrival ? state.departureDate : state.arrivalDate
+            time = scheduledTime(date, relativeTo: other, since: state.lastUpdated)
+            let format = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current) ?? "h a"
+            let zone = PATCOClock.calendar.timeZone
+            let period = format.contains("a") ? PATCOClock.formattedTime(date, format: "a", timeZone: zone).prefix(1).lowercased() : ""
+            shortTime = PATCOClock.formattedTime(date, format: format.contains("a") ? "h:mm" : "HH:mm",
+                                                timeZone: zone) + period + PATCOClock.timeZoneSuffix(date)
+        }
     }
 }
 
@@ -122,7 +162,9 @@ struct PATCOTripLiveActivityView: View {
                     Text("Scheduled Arrival")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(.white.opacity(0.58))
-                    Text(PATCOClock.timeText(context.state.arrivalDate, relativeTo: context.state.departureDate))
+                    Text(scheduledTime(context.state.arrivalDate, relativeTo: context.state.departureDate, since: context.state.lastUpdated))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
                         .font(.title3.monospacedDigit().weight(.bold))
                         .foregroundStyle(.white)
                 }
@@ -148,7 +190,9 @@ struct PATCOTripLiveActivityView: View {
             Text("Scheduled Departure")
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(.white.opacity(0.58))
-            Text(PATCOClock.timeText(context.state.departureDate, relativeTo: context.state.arrivalDate))
+            Text(scheduledTime(context.state.departureDate, relativeTo: context.state.arrivalDate, since: context.state.lastUpdated))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
                 .font(.title3.monospacedDigit().weight(.bold))
                 .foregroundStyle(.white)
         }

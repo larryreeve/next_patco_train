@@ -5,10 +5,11 @@ struct SavedRouteShortcuts: View {
     let stations: [Station]
     let originId: String?
     let destinationId: String?
+    var showRouteAction = false
     let onSelect: (SavedRoute) -> Void
     @State private var showsManager = false
     @State private var editingRoute: SavedRoute?
-    @ScaledMetric(relativeTo: .subheadline) private var shortcutHeight = 44.0
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ScaledMetric(relativeTo: .subheadline) private var shortcutMaximumWidth = 140.0
 
     private var currentSavedRoute: SavedRoute? {
@@ -24,46 +25,51 @@ struct SavedRouteShortcuts: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            if availableRoutes.isEmpty {
+            if availableRoutes.isEmpty || showRouteAction {
                 currentRouteAction
                     .font(.subheadline)
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            } else {
-                ScrollView(.horizontal) {
-                    HStack(spacing: 8) {
-                        ForEach(availableRoutes) { route in
-                            let selected = route.matches(originId: originId, destinationId: destinationId)
-                            Button { onSelect(route) } label: {
-                                Label(route.name, systemImage: selected ? "bookmark.fill" : "bookmark")
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(selected ? Color.white : Color.patcoCharcoal)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .truncationMode(.tail)
-                                    .frame(maxWidth: shortcutMaximumWidth, alignment: .leading)
-                                    .fixedSize(horizontal: true, vertical: false)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
-                                    .background(
-                                        selected ? Color.patcoWine : Color.white,
-                                        in: RoundedRectangle(cornerRadius: 8)
-                                    )
-                                    .frame(minHeight: 44)
-                                    .contentShape(Rectangle())
+                    .frame(minHeight: 44)
+                manageRoutesButton
+            } else if dynamicTypeSize.isAccessibilitySize {
+                Menu {
+                    ForEach(availableRoutes) { route in
+                        Button {
+                            onSelect(route)
+                        } label: {
+                            if route.matches(originId: originId, destinationId: destinationId) {
+                                Label(route.name, systemImage: "checkmark")
+                            } else {
+                                Text(route.name)
                             }
-                            .accessibilityLabel("\(route.name), \(stationName(route.originId)) to \(stationName(route.destinationId))")
-                            .accessibilityAddTraits(selected ? .isSelected : [])
-                            .help("\(route.name): \(stationName(route.originId)) to \(stationName(route.destinationId))")
                         }
+                        .accessibilityLabel("\(route.name), \(stationName(route.originId)) to \(stationName(route.destinationId))")
+                    }
+                } label: {
+                    Label("Saved routes", systemImage: "bookmark")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minHeight: 44)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                manageRoutesButton
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        shortcutButtons
+                        manageRoutesButton
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+                    HStack(spacing: 8) {
+                        ScrollView(.horizontal) {
+                            HStack(spacing: 8) { shortcutButtons }
+                        }
+                        .scrollIndicators(.hidden)
+                        .fixedSize(horizontal: false, vertical: true)
                         manageRoutesButton
                     }
                 }
-                .scrollIndicators(.hidden)
-                .frame(height: shortcutHeight)
-            }
-            if availableRoutes.isEmpty {
-                manageRoutesButton
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .buttonStyle(.plain)
         .foregroundStyle(Color.patcoWine)
         #if DEBUG && targetEnvironment(simulator)
@@ -79,6 +85,29 @@ struct SavedRouteShortcuts: View {
         }
         .sheet(item: $editingRoute) { route in
             SavedRouteEditor(route: route, store: store, stations: stations)
+        }
+    }
+
+    private var shortcutButtons: some View {
+        ForEach(availableRoutes) { route in
+            let selected = route.matches(originId: originId, destinationId: destinationId)
+            Button { onSelect(route) } label: {
+                Label(route.name, systemImage: selected ? "bookmark.fill" : "bookmark")
+                    .font(.subheadline.weight(selected ? .semibold : .medium))
+                    .foregroundStyle(selected ? Color.white : Color.patcoCharcoal)
+                    .lineLimit(nil)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : shortcutMaximumWidth,
+                           alignment: .leading)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(selected ? Color.patcoWine : Color.white, in: RoundedRectangle(cornerRadius: 8))
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("\(route.name), \(stationName(route.originId)) to \(stationName(route.destinationId))")
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .help("\(route.name): \(stationName(route.originId)) to \(stationName(route.destinationId))")
         }
     }
 
@@ -103,6 +132,8 @@ struct SavedRouteShortcuts: View {
         } label: {
             Label(currentSavedRoute.map { "Edit \($0.name) route" } ?? "Save route",
                   systemImage: currentSavedRoute == nil ? "bookmark" : "pencil")
+                .lineLimit(nil)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
         }
@@ -233,7 +264,7 @@ private struct SavedRoutesManager: View {
                 Text("\(station(route.originId)?.name ?? "Unavailable station") to \(station(route.destinationId)?.name ?? "Unavailable station")")
                     .patcoMenuDescription()
                     .fixedSize(horizontal: false, vertical: true)
-                Text("Station time: \(route.drivingMinutes) min driving, \(route.walkingMinutes) min walking")
+                Text("Extra time at station: Car \(route.drivingMinutes) min · Walk \(route.walkingMinutes) min")
                     .patcoMenuDescription()
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -251,7 +282,7 @@ private struct SavedRoutesManager: View {
     }
 }
 
-private struct SavedRouteEditor: View {
+struct SavedRouteEditor: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var route: SavedRoute
@@ -510,6 +541,7 @@ private struct SavedRouteEditor: View {
         let isFirstRoute = store.routes.isEmpty
         if store.save(id: route.id, name: name, originId: originId, destinationId: destinationId,
                       drivingMinutes: drivingMinutes, walkingMinutes: walkingMinutes) {
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
             if isFirstRoute, let savedRoute = store.savedRoute(originId: originId, destinationId: destinationId) {
                 route = savedRoute
                 name = savedRoute.name

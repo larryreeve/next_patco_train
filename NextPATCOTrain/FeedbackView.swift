@@ -89,19 +89,9 @@ struct FeedbackView: View {
                             if currentMessage.count > 3000 {
                                 Text("Please keep your feedback under 3,000 characters.").foregroundStyle(.secondary)
                             }
-                            Button {
-                                Task { await submit() }
-                            } label: {
-                                HStack {
-                                    if sending { ProgressView() }
-                                    Text(sending ? "Sending..." : "Send feedback")
-                                }
-                            }
-                            .buttonStyle(PATCOPrimaryButtonStyle())
-                            .disabled(!canSend)
-                            .accessibilityIdentifier("feedback.send")
-                        } footer: {
                             Text(isProblem ? "Your message, route, and visible schedule diagnostics are sent to the developer. Diagnostics omit coordinates, trip history, and Bluetooth identifiers." : "App and iOS versions are included to help improve your experience.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
                         }
                     }
                     .scrollDismissesKeyboard(.immediately)
@@ -110,7 +100,8 @@ struct FeedbackView: View {
                     .disabled(sending)
                 }
             }
-            .navigationTitle("Send feedback")
+            .navigationTitle(sent ? "Send feedback" : "Feedback")
+            .navigationBarTitleDisplayMode(.inline)
             .task(id: category) {
                 guard isProblem, !diagnosticsGenerated else { return }
                 let snapshot = await SharedTripState.currentAsync()
@@ -132,6 +123,17 @@ struct FeedbackView: View {
                             .buttonStyle(PATCOToolbarButtonStyle.done)
                     }.patcoFlatToolbar()
                 } else {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            Task { await submit() }
+                        } label: {
+                            if sending { ProgressView() } else { Text("Send") }
+                        }
+                        .buttonStyle(PATCOToolbarButtonStyle.done)
+                        .disabled(!canSend)
+                        .accessibilityLabel(sending ? "Sending feedback" : "Send feedback")
+                        .accessibilityIdentifier("feedback.send")
+                    }.patcoFlatToolbar()
                     ToolbarItem(placement: .topBarLeading) {
                         Button("Cancel") {
                             if trimmedMessage.isEmpty { dismiss() }

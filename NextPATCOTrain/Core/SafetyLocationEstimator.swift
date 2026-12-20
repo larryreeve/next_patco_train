@@ -167,7 +167,7 @@ struct SafetyLocationEstimator {
         let passed = observation.fix.speed >= 2 && now >= observation.detailUntil
         let current = !interrupted && !passed && age <= (bridged ? 5 : LocationThresholds.Station.maximumAge)
         if !current {
-            let heading = observation.travelDirection.map { "\nTraveling \($0)" } ?? ""
+            let heading = observation.travelDirection.map { "\nLast direction: \($0)" } ?? ""
             return Presentation(detail: place + heading, observedAt: stamp, historical: true)
         }
         let detail = now < observation.detailUntil ? observation.detail : nil

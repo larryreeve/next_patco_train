@@ -105,7 +105,9 @@ final class HomeRouteController {
     }
 
     func applyDefaultsIfNeeded() {
-        savedRouteStore.initializeDefaultRoutesIfNeeded(stations: scheduleStore.stations)
+        if savedRouteStore.needsRouteSelection && originId == nil {
+            isRouteExpanded = true
+        }
         if originId == nil {
             originId = savedOriginId()
                 ?? station(named: "Lindenwold")?.id
@@ -474,6 +476,7 @@ final class HomeRouteController {
                 originId = originalOrigin
             }
             guard await saveSelectedRouteNow() else { return false }
+            savedRouteStore.finishRouteSelection()
             clearTemporaryStationRoute()
             if let destinationId, originId != destinationId {
                 routePreferences.saveJourneyDirection(destinationId: destinationId)

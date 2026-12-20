@@ -51,7 +51,8 @@ private struct StationGuide {
                    parkingMap: "lindenwold_lg.gif", free: "1, 3, 4, 5", preferred: "2", connections: "NJ TRANSIT Atlantic City Line and buses"),
         "2": .init(address: "2 Burnt Mill Road, Voorhees, NJ",
                    overview: "Ashland serves the surrounding Voorhees neighborhoods. Solar canopies over the parking lots help power PATCO trains.",
-                   parkingMap: "ashland_lg.gif", free: "N3", preferred: "S1", meters: true),
+                   parkingMap: "ashland_lg.gif", free: "N3 on Mansion Avenue near Fairview Avenue",
+                   preferred: "S1 along Alpha Avenue", meters: true),
         "3": .init(address: "200 Tindale Avenue, Cherry Hill, NJ 08003",
                    overview: "This park-and-ride just off I-295 has a FREEDOM Card Service Center.",
                    parkingMap: "woodcrest_station_lg.gif", free: "1A, 1B, 2A, 2B, 7A, 7B, 8A, 8B", preferred: "3, 4, 5A, 5B, 6A, 6B"),
@@ -95,6 +96,7 @@ private struct StationGuide {
 private struct StationDetails: View {
     let destination: StationInformationDestination
     @State private var expanded = false
+    @State private var lotMap: BrowserURL?
     @Environment(\.dynamicTypeSize) private var typeSize
     private var station: Station { destination.station }
     private var guide: StationGuide? { StationGuide.guides[station.code] }
@@ -115,6 +117,18 @@ private struct StationDetails: View {
             }
         }
         .background(PATCOHomeBackground())
+        .fullScreenCover(item: $lotMap, onDismiss: { StationMapOrientationDelegate.restorePortrait() }) { map in
+            NavigationStack {
+                StationLotMap(url: map.url)
+                    .navigationTitle("\(station.name) parking")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            PATCOCloseButton(label: "Close lot map") { lotMap = nil }
+                        }
+                    }
+            }
+        }
         .fullScreenCover(isPresented: $expanded) {
             NavigationStack {
                 map(interactive: true)
@@ -142,10 +156,11 @@ private struct StationDetails: View {
             Button { expanded = true } label: {
                 map(interactive: false)
                     .allowsHitTesting(false)
-                    .frame(height: wide ? 315 : 176)
+                    .frame(height: wide ? 315 : 200)
                     .clipShape(RoundedRectangle(cornerRadius: 8))
                     .overlay(alignment: .topTrailing) {
                         Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.callout.weight(.semibold))
                             .foregroundStyle(Color.patcoWine)
                             .padding(10).background(.white, in: Circle()).padding(8)
                     }
@@ -161,10 +176,6 @@ private struct StationDetails: View {
                 item.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeDefault])
             }
             .buttonStyle(PATCOPrimaryButtonStyle())
-            Link(destination: destination.url) {
-                Label("View station on RidePATCO.org", systemImage: "arrow.up.right.square")
-                    .patcoMenuTitle().frame(maxWidth: .infinity, minHeight: 44)
-            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12).patcoBrandedPanel()
@@ -192,8 +203,8 @@ private struct StationDetails: View {
     }
 
     private func parking(_ guide: StationGuide) -> some View {
-        section("Parking", "parkingsign.circle.fill") {
-            if let map = guide.parkingMap {
+        section("Parking", "parkingsign.circle.fill", map: guide.parkingMap) {
+            if guide.parkingMap != nil {
                 VStack(alignment: .leading, spacing: 12) {
                     if let free = guide.free {
                         parkingType("Free parking", lots: free)
@@ -212,13 +223,6 @@ private struct StationDetails: View {
                     }
                     Text("Parking limit: 24 hours").fontWeight(.medium)
                 }
-                Divider()
-                if let url = URL(string: "https://www.ridepatco.org/images/" + map) {
-                    Link(destination: url) {
-                        Label("View official parking map", systemImage: "arrow.up.right.square")
-                            .patcoMenuTitle().frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    }
-                }
             } else {
                 Text("No PATCO parking available.")
             }
@@ -236,14 +240,146 @@ private struct StationDetails: View {
         }
     }
 
-    private func section<Content: View>(_ title: String, _ icon: String, @ViewBuilder content: () -> Content) -> some View {
+    private func section<Content: View>(_ title: String, _ icon: String, map: String? = nil,
+                                        @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label(title, systemImage: icon).patcoMenuTitle().accessibilityAddTraits(.isHeader)
+            let heading = Label(title, systemImage: icon).patcoMenuTitle().accessibilityAddTraits(.isHeader)
+            if let map, let url = URL(string: "https://www.ridepatco.org/images/" + map) {
+                let link = Button {
+                    StationMapOrientationDelegate.showingLotMap = true
+                    lotMap = BrowserURL(url: url)
+                } label: {
+                    Label("View lot map", systemImage: "map")
+                        .font(.callout.weight(.semibold))
+                        .frame(minHeight: 44)
+                }
+                ViewThatFits(in: .horizontal) {
+                    HStack { heading; Spacer(minLength: 8); link }
+                    VStack(alignment: .leading, spacing: 0) { heading; link }
+                }
+            } else {
+                heading
+            }
             content().patcoMenuDescription()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
         .background(.white, in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+private struct StationLotMap: View {
+    let url: URL
+    @State private var image: UIImage?
+    @State private var failed = false
+    @State private var attempt = 0
+    @State private var fitRequest = 0
+
+    var body: some View {
+        Group {
+            if let image {
+                ZoomableLotMap(image: image, fitRequest: fitRequest)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button { fitRequest += 1 } label: {
+                                Image(systemName: "arrow.down.right.and.arrow.up.left")
+                            }
+                            .buttonStyle(PATCOToolbarButtonStyle())
+                            .accessibilityLabel("Fit parking map to screen")
+                            .accessibilityIdentifier("stations.parkingMap.fit")
+                            .help("Fit parking map to screen")
+                        }.patcoFlatToolbar()
+                    }
+            } else if failed {
+                VStack {
+                    Text("Couldn’t load the parking map.")
+                    Button("Try again") { attempt += 1 }
+                    Link("Open on PATCO’s website", destination: url)
+                }
+            } else {
+                ProgressView("Loading parking map…")
+            }
+        }
+        .task(id: attempt) {
+            failed = false
+            do {
+                let (data, response) = try await URLSession.shared.data(from: url)
+                guard (response as? HTTPURLResponse)?.statusCode == 200,
+                      let map = UIImage(data: data) else { throw URLError(.cannotDecodeContentData) }
+                image = map
+            } catch {
+                if !Task.isCancelled { failed = true }
+            }
+        }
+    }
+}
+
+private struct ZoomableLotMap: UIViewRepresentable {
+    let image: UIImage
+    let fitRequest: Int
+
+    func makeUIView(context: Context) -> MapScrollView {
+        let view = MapScrollView()
+        view.contentInsetAdjustmentBehavior = .never
+        view.delegate = view
+        view.map.image = image
+        view.map.frame = CGRect(origin: .zero, size: image.size)
+        view.addSubview(view.map)
+        view.contentSize = image.size
+        return view
+    }
+
+    func updateUIView(_ view: MapScrollView, context: Context) {
+        guard view.lastFitRequest != fitRequest else { return }
+        view.lastFitRequest = fitRequest
+        view.fitToScreen()
+    }
+
+    final class MapScrollView: UIScrollView, UIScrollViewDelegate {
+        let map = UIImageView()
+        var lastFitRequest = 0
+        private var viewport = CGSize.zero
+        private var fillsViewport = false
+
+        func viewForZooming(in scrollView: UIScrollView) -> UIView? { map }
+
+        func fitToScreen() {
+            fillsViewport = false
+            zoomScale = minimumZoomScale
+            contentOffset = .zero
+            centerMap()
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            let size = bounds.size
+            guard size != viewport, size.width > 0, size.height > 0,
+                  let image = map.image else { return }
+            // Presentation can resize the sheet several times. Fill only after rotation.
+            if viewport != .zero, (viewport.width > viewport.height) != (size.width > size.height) {
+                fillsViewport = true
+            }
+            viewport = size
+            let x = size.width / image.size.width
+            let y = size.height / image.size.height
+            maximumZoomScale = max(x, y) * 5
+            minimumZoomScale = min(x, y)
+            guard fillsViewport else {
+                fitToScreen()
+                return
+            }
+            zoomScale = max(x, y)
+            centerMap()
+            contentOffset = CGPoint(x: (contentSize.width - size.width) / 2,
+                                    y: (contentSize.height - size.height) / 2)
+        }
+
+        func scrollViewDidZoom(_ scrollView: UIScrollView) { centerMap() }
+
+        private func centerMap() {
+            map.center = CGPoint(x: max(bounds.width, contentSize.width) / 2,
+                                 y: max(bounds.height, contentSize.height) / 2)
+        }
     }
 }
 

@@ -7,6 +7,7 @@ struct HomeAlertsView: View {
     var showsSavedAlerts = false
     let refresh: () -> Void
     @State private var isAlertsExpanded = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -18,7 +19,7 @@ struct HomeAlertsView: View {
                 Spacer()
 
                 Button {
-                    withAnimation(.easeInOut(duration: 0.2)) {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
                         isAlertsExpanded.toggle()
                     }
                 } label: {
@@ -36,7 +37,9 @@ struct HomeAlertsView: View {
                 Button {
                     refresh()
                 } label: {
-                    Image(systemName: "arrow.clockwise")
+                    PATCORefreshIcon(busy: isLoading)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .disabled(isLoading)
                 .tint(Color.patcoGold)

@@ -23,6 +23,7 @@ struct HomeSpecialScheduleFailureBanner: View {
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .background(Color.patcoGold.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.patcoGold.opacity(0.45)))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityHint("Opens the source PDF in the app")
@@ -47,7 +48,21 @@ struct ScheduleWarningPreview: View {
 
 struct HomeSpecialScheduleBanner: View {
     let schedule: ActiveSpecialSchedule
+    var departures: [Departure] = []
     let openSource: (URL) -> Void
+
+    private var changeSummary: String? {
+        let affected = departures.filter {
+            PATCOClock.calendar.isDate($0.serviceDate, inSameDayAs: schedule.serviceDate)
+        }
+        let removed = affected.contains(where: \.isRemovedBySpecialSchedule)
+        let adjusted = affected.contains { $0.scheduleAdjustment?.originalDepartureDate != nil }
+        let added = affected.contains { $0.scheduleAdjustment != nil && $0.scheduleAdjustment?.originalDepartureDate == nil && !$0.isRemovedBySpecialSchedule }
+        if removed && (adjusted || added) { return "Some departures have changed or been removed." }
+        if removed { return "Some departures have been removed." }
+        if added { return "Extra departures have been added." }
+        return nil
+    }
 
     var body: some View {
         Button {
@@ -68,6 +83,10 @@ struct HomeSpecialScheduleBanner: View {
                         Text("Some overnight departures aren't shown. Check PATCO's PDF for times.")
                             .font(.caption.weight(.semibold))
                             .fixedSize(horizontal: false, vertical: true)
+                    } else if let changeSummary {
+                        Text(changeSummary)
+                            .font(.caption)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
 
@@ -85,8 +104,8 @@ struct HomeSpecialScheduleBanner: View {
             }
             .foregroundStyle(.white.opacity(0.88))
             .padding(.horizontal, 10)
-            .padding(.vertical, schedule.hasUnconfirmedTimes ? 8 : 0)
-            .frame(minHeight: 44)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .background(Color.patcoAlertBackground, in: RoundedRectangle(cornerRadius: 8))
             .overlay(
                 RoundedRectangle(cornerRadius: 8)

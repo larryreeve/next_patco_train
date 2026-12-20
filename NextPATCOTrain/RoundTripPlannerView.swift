@@ -26,6 +26,23 @@ struct RoundTripPlannerView: View {
     }
     @State private var replacingOutbound = false
     @State private var needsNewReturn = false
+    private struct SavedTrip: Codable {
+        let outbound: Departure
+        let inbound: Departure?
+        let returnAfter: Date
+
+        var expires: Date {
+            inbound?.arrivalDate ?? outbound.arrivalDate.addingTimeInterval(86400)
+        }
+    }
+
+    @AppStorage("planner.roundTrip.v1") private var savedData: Data?
+    @State private var resumeMessage: String?
+    @State private var checkingTrip = false
+    private var savedTrip: SavedTrip? {
+        guard let savedData else { return nil }
+        return try? JSONDecoder().decode(SavedTrip.self, from: savedData)
+    }
     private var isReturn: Bool { outbound != nil && !replacingOutbound }
     private var previousLeg: Departure? { isReturn ? outbound : nil }
 
@@ -34,30 +51,25 @@ struct RoundTripPlannerView: View {
             ScrollViewReader { scroll in
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    if let outbound {
-                        selectedLeg("Outbound", train: outbound, warning: outboundWarning,
-                                    changeTitle: "Change outbound") {
-                            replacingOutbound = true
-                            resetSearch()
-                        }
-                    } else {
-                        PlanningPanel("Route") {
-                            stationPicker("From", selection: $originID, excluding: destinationID)
-                            Divider()
-                            stationPicker("To", selection: $destinationID, excluding: originID)
-                        }
+                    if let resumeMessage {
+                        PlanningPanel { Text(resumeMessage).foregroundStyle(Color.patcoWine) }
                     }
-
-                    if let inbound, !replacingOutbound {
-                        selectedLeg("Return", train: inbound, warning: returnWarning,
-                                    changeTitle: "Change return") {
-                            self.inbound = nil
-                            returnWarning = nil
-                            resetSearch()
+                    if outbound == nil, let saved = savedTrip, saved.expires > Date() {
+                        PlanningPanel("Saved round trip") {
+                            let leg = saved.outbound.departureDate <= Date() ? saved.inbound ?? saved.outbound : saved.outbound
+                            routeLine(from: leg.origin, to: leg.destination)
+                            Text("\(leg == saved.inbound ? "Return" : "Outbound") · \(PATCOClock.timeText(leg.departureDate))")
+                            Text(leg.departureDate, format: Date.FormatStyle(timeZone: calendar.timeZone).weekday().month().day())
+                            if checkingTrip {
+                                ProgressView("Checking schedules…").font(.subheadline).frame(minHeight: 44)
+                            } else {
+                                Button("Resume round trip") { resume(saved) }
+                                    .buttonStyle(PATCOPrimaryButtonStyle())
+                            }
+                            Button("Start over", action: startOver).frame(minHeight: 44)
                         }
                     } else {
-                        searchControls
-                        searchResults
+                        planner
                     }
                 }
                 .padding(.vertical, 16)
@@ -94,8 +106,72 @@ struct RoundTripPlannerView: View {
         .onChange(of: originID) { resetSearch() }
         .onChange(of: destinationID) { resetSearch() }
         .onChange(of: outboundAfter) { resetSearch() }
-        .onChange(of: returnAfter) { resetSearch() }
-        .onDisappear { searchTask?.cancel() }
+        .onChange(of: returnAfter) {
+            resetSearch()
+            if inbound == nil { saveTrip() }
+        }
+        .task(id: savedTrip?.expires) {
+            guard let expiry = savedTrip?.expires else { savedData = nil; return }
+            if expiry > Date() {
+                do { try await Task.sleep(for: .seconds(max(0, expiry.timeIntervalSinceNow))) }
+                catch { return }
+            }
+            guard !Task.isCancelled, savedTrip?.expires == expiry else { return }
+            if outbound != nil || checkingTrip { startOver() } else { savedData = nil }
+        }
+        .onDisappear { searchTask?.cancel(); checkingTrip = false }
+    }
+
+    private var sharedLegNotice: Bool {
+        guard !replacingOutbound, let outbound, let inbound else { return false }
+        return outbound.isSpecialSchedule && inbound.isSpecialSchedule
+            && calendar.isDate(outbound.departureDate, inSameDayAs: inbound.departureDate)
+    }
+
+    @ViewBuilder private var planner: some View {
+        let returnFirst = (outbound?.departureDate ?? .distantFuture) <= Date()
+        if sharedLegNotice {
+            PlanningPanel { Text("Special schedule applied").patcoMenuDescription() }
+        }
+        if let inbound, returnFirst, !replacingOutbound {
+            returnPanel(inbound)
+        }
+        if let outbound {
+            selectedLeg("Outbound", train: outbound, warning: outboundWarning,
+                        changeTitle: "Change outbound") {
+                replacingOutbound = true
+                resetSearch()
+            }
+        } else {
+            PlanningPanel("Route") {
+                stationPicker("From", selection: $originID, excluding: destinationID)
+                PATCOSectionRule()
+                stationPicker("To", selection: $destinationID, excluding: originID)
+            }
+        }
+
+        if let inbound, !replacingOutbound {
+            if !returnFirst {
+                returnPanel(inbound)
+            }
+        } else {
+            searchControls
+            searchResults
+        }
+        if outbound != nil && !replacingOutbound {
+            Button("Start over", action: startOver)
+                .buttonStyle(PATCOSecondaryButtonStyle())
+                .frame(maxWidth: .infinity, minHeight: 44)
+        }
+    }
+
+    private func returnPanel(_ train: Departure) -> some View {
+        selectedLeg("Return", train: train, warning: returnWarning, changeTitle: "Change return") {
+            inbound = nil
+            returnWarning = nil
+            resetSearch()
+            saveTrip()
+        }
     }
 
     @ViewBuilder private var searchControls: some View {
@@ -110,7 +186,7 @@ struct RoundTripPlannerView: View {
             if let outbound { routeLine(from: outbound.destination, to: outbound.origin) }
             if earliestDay <= lastDay, (outbound?.arrivalDate ?? .distantPast) < latestSearchTime {
                 DatePicker("Date", selection: date, in: earliestDay...latestSearchTime, displayedComponents: .date)
-                Divider()
+                PATCOSectionRule()
                 DatePicker("Trains after", selection: date, displayedComponents: .hourAndMinute)
                 if let outbound, returnAfter <= outbound.arrivalDate {
                     Text("Choose a return time after your \(PATCOClock.timeText(outbound.arrivalDate)) arrival.")
@@ -124,14 +200,14 @@ struct RoundTripPlannerView: View {
                               || (isReturn && returnAfter <= (outbound?.arrivalDate ?? .distantPast)))
                     .accessibilityIdentifier(isReturn ? "roundTrip.findReturn" : "roundTrip.findOutbound")
             } else {
-                Text("No return timetable is available after the outbound arrival.")
+                PlanningEmptyMessage("No return timetable is available after the outbound arrival.")
             }
         }
     }
 
     @ViewBuilder private var searchResults: some View {
         if searching {
-            PlanningPanel { ProgressView("Checking schedules…") }
+            PlanningPanel { ProgressView("Checking schedules…").font(.subheadline).frame(minHeight: 44) }
         }
         if searched {
             PlanningPanel(isReturn ? "Choose a return train" : "Choose an outbound train") {
@@ -139,13 +215,18 @@ struct RoundTripPlannerView: View {
                     Text(searchWarning).font(.footnote).foregroundStyle(Color.patcoWine)
                 }
                 if options.isEmpty {
-                    Text("No scheduled trains found. Try another date or departure time.")
+                    PlanningEmptyMessage("No scheduled trains found. Try another date or departure time.")
                 } else {
                     let days = Dictionary(grouping: options) { calendar.startOfDay(for: $0.departureDate) }
                     ForEach(days.keys.sorted(), id: \.self) { day in
                         Text(day, format: Date.FormatStyle(timeZone: calendar.timeZone).weekday(.wide).month(.abbreviated).day())
                             .font(.subheadline.weight(.semibold)).accessibilityAddTraits(.isHeader)
-                    ForEach(days[day] ?? []) { option in
+                    let trains = days[day] ?? []
+                    let sharedNotice = trains.allSatisfy(\.isSpecialSchedule)
+                    if sharedNotice {
+                        Text("Special schedule applied").patcoMenuDescription()
+                    }
+                    ForEach(trains) { option in
                         Button {
                             select(option)
                         } label: {
@@ -153,7 +234,7 @@ struct RoundTripPlannerView: View {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text("\(PATCOClock.timeText(option.departureDate)) → \(arrivalTime(option))")
                                         .planningTime()
-                                    if option.isSpecialSchedule {
+                                    if option.isSpecialSchedule && !sharedNotice {
                                         Text("Special schedule").patcoMenuDescription()
                                     }
                                 }
@@ -190,15 +271,16 @@ struct RoundTripPlannerView: View {
                 trainTimes(train)
                 if let warning { Text(warning).font(.footnote).foregroundStyle(Color.patcoWine) }
             }
-            Divider()
-            if inbound != nil {
+            PATCOSectionRule()
+            if inbound != nil && train.departureDate > Date() {
                 Button("View departure") { openDeparture(train) }
-                    .buttonStyle(PATCOSecondaryButtonStyle())
-                .accessibilityLabel("View \(title.lowercased()) departure")
-                .accessibilityIdentifier("roundTrip.view\(title)")
+                    .buttonStyle(PATCOPrimaryButtonStyle())
+                    .accessibilityLabel("View \(title.lowercased()) departure")
+                    .accessibilityIdentifier("roundTrip.view\(title)")
             }
             if !replacingOutbound {
-                Button(changeTitle, action: change).frame(minHeight: 44)
+                Button(changeTitle, action: change)
+                    .buttonStyle(PATCOSecondaryButtonStyle(fullWidth: true))
             }
         }
     }
@@ -221,7 +303,7 @@ struct RoundTripPlannerView: View {
                 Text(arrivalTime(train))
                     .planningTime()
             }
-            if train.isSpecialSchedule {
+            if train.isSpecialSchedule && !sharedLegNotice {
                 Text("Special schedule").patcoMenuDescription()
             }
         }
@@ -264,6 +346,7 @@ struct RoundTripPlannerView: View {
     }
 
     private func select(_ train: Departure) {
+        resumeMessage = nil
         if !isReturn {
             if let inbound, inbound.departureDate <= train.arrivalDate {
                 self.inbound = nil
@@ -280,5 +363,85 @@ struct RoundTripPlannerView: View {
             returnWarning = searchWarning
         }
         resetSearch()
+        saveTrip()
+    }
+
+    private func saveTrip() {
+        guard let outbound else { return }
+        savedData = try? JSONEncoder().encode(SavedTrip(outbound: outbound, inbound: inbound, returnAfter: returnAfter))
+    }
+
+    private func startOver() {
+        resetSearch()
+        savedData = nil
+        checkingTrip = false
+        resumeMessage = nil
+        outbound = nil
+        inbound = nil
+        outboundWarning = nil
+        returnWarning = nil
+        needsNewReturn = false
+        replacingOutbound = false
+        outboundAfter = Date()
+        returnAfter = Date()
+    }
+
+    private func checkedLeg(_ leg: Departure) async -> (train: Departure?, warning: String?) {
+        guard let from = schedule.store.station(for: leg.origin.id),
+              let to = schedule.store.station(for: leg.destination.id) else { return (nil, nil) }
+        let result = await schedule.planningDepartures(from: from, to: to, after: leg.departureDate)
+        let match = result.trains.first {
+            $0.departureDate == leg.departureDate && $0.arrivalDate == leg.arrivalDate
+        }
+        return (match, result.warning)
+    }
+
+    private func resume(_ saved: SavedTrip) {
+        guard saved.expires > Date() else { startOver(); return }
+        checkingTrip = true
+        resumeMessage = nil
+        searchTask = Task {
+            defer { if !Task.isCancelled { checkingTrip = false } }
+            var first = saved.outbound
+            var second: Departure?
+            if first.departureDate > Date() {
+                let check = await checkedLeg(first)
+                guard !Task.isCancelled else { return }
+                guard let train = check.train else {
+                    resumeMessage = check.warning ?? "The outbound times have changed or are unavailable. Start over to choose new trains."
+                    return
+                }
+                first = train
+                outboundWarning = check.warning
+            } else {
+                outboundWarning = "Scheduled departure has passed."
+            }
+            if let leg = saved.inbound {
+                if leg.departureDate > Date() {
+                    let check = await checkedLeg(leg)
+                    guard !Task.isCancelled else { return }
+                    if check.train == nil, let warning = check.warning {
+                        resumeMessage = warning
+                        return
+                    }
+                    second = check.train
+                    returnWarning = check.warning
+                    if second == nil {
+                        resumeMessage = "The saved return times are no longer listed. Choose another return train."
+                    }
+                } else {
+                    second = leg
+                    returnWarning = "Scheduled departure has passed."
+                }
+            }
+            guard saved.expires > Date() else { startOver(); return }
+            originID = first.origin.id
+            destinationID = first.destination.id
+            outbound = first
+            inbound = second
+            outboundAfter = max(Date(), first.departureDate)
+            returnAfter = max(Date(), second?.departureDate ?? saved.inbound?.departureDate ?? saved.returnAfter)
+            saveTrip()
+        }
     }
 }

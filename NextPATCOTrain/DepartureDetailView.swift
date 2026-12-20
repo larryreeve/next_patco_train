@@ -54,7 +54,10 @@ enum ArrivalScreenPreview {
                 await TripProgressStore.shared.synchronize()
             }
         } else {
-            TripProgressStore.shared.installArrivalPreview(departure: departure, stops: stops, anchorIndex: anchorIndex, now: now)
+            Task { @MainActor in
+                await TripProgressStore.shared.synchronize()
+                TripProgressStore.shared.installArrivalPreview(departure: departure, stops: stops, anchorIndex: anchorIndex, now: now)
+            }
         }
         let provider = ProcessInfo.processInfo.arguments.contains("-journeyUITests")
             ? LocationProvider(manager: PreviewLocationManager()) : LocationProvider()
@@ -122,24 +125,31 @@ struct TripDetailView: View {
     let stops: [TripDetailStop]
     let lineStations: [Station]
     let catchStatusAt: (Date) -> TrainCatchStatus?
+    let hasRoutedEstimate: ((Date) -> Bool)?
+    let onEditBuffer: (() -> Void)?
+    let onRetryTravel: (() -> Void)?
     let onClose: () -> Void
+    let onReturnToDepartures: () -> Void
     let completionButtonTitle: String
-    let onDepartureChanged: (Departure) -> Void
     let onArrived: () async -> Void
     let locationProvider: LocationProvider
 
     @State private var liveActivityMessage: String?
     @State private var reminders = DepartureReminders.shared
-    @State private var pendingReminder: DepartureReminderPlan?
+    private struct ReminderReview: Identifiable {
+        let id = UUID()
+        let proposed: DepartureReminderPlan
+        let existing: DepartureReminderPlan?
+    }
+    @State private var pendingReminder: ReminderReview?
     @State private var showsReminders = false
-    @State private var showsReminderConfirmation = false
     @State private var isLiveActivityShowing = false
     @State private var isCompletingTrip = false
     @State private var isChangingTracking = false
     @State private var showsArrivalConfirmation = false
-    @State private var showsDepartureSelection = false
-    @State private var alternativeDepartures: [Departure] = []
-    @State private var loadingDepartures = false
+    @State private var showsChangeTrainConfirmation = false
+    @State private var completionFailed = false
+    @AccessibilityFocusState private var completionFocused: Bool
     @State private var didCompleteTrip = false
     @State private var liveActivitiesEnabled = ActivityAuthorizationInfo().areActivitiesEnabled
     @State private var selectedStationInformation: StationInformationDestination?
@@ -152,9 +162,12 @@ struct TripDetailView: View {
          nextCatchStatusAt: @escaping (Date) -> TrainCatchStatus? = { _ in nil },
          onNextArrived: @escaping () async -> Void = {},
          isNextTrainPreview: Bool = false,
-         onDepartureChanged: @escaping (Departure) -> Void = { _ in },
+         hasRoutedEstimate: ((Date) -> Bool)? = nil,
+         onEditBuffer: (() -> Void)? = nil,
+         onRetryTravel: (() -> Void)? = nil,
          catchStatusAt: @escaping (Date) -> TrainCatchStatus?, onArrived: @escaping () async -> Void = {},
          completionButtonTitle: String = "Return to departures",
+         onReturnToDepartures: (() -> Void)? = nil,
          onClose: @escaping () -> Void) {
         self.tripProgress = tripProgress
         self.departure = departure
@@ -164,10 +177,13 @@ struct TripDetailView: View {
         self.isNextTrainPreview = isNextTrainPreview
         self.stops = stops
         self.lineStations = lineStations
+        self.hasRoutedEstimate = hasRoutedEstimate
+        self.onEditBuffer = onEditBuffer
+        self.onRetryTravel = onRetryTravel
         self.catchStatusAt = catchStatusAt
         self.onClose = onClose
+        self.onReturnToDepartures = onReturnToDepartures ?? onClose
         self.completionButtonTitle = completionButtonTitle
-        self.onDepartureChanged = onDepartureChanged
         self.onArrived = onArrived
         self.locationProvider = locationProvider
     }
@@ -188,34 +204,68 @@ struct TripDetailView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            sheetHeader
-                .padding(.horizontal, 22)
-                .padding(.top, 18)
-                .padding(.bottom, 12)
-                .background(Color.patcoHeader)
-                .environment(\.colorScheme, .dark)
+        if isNextTrainPreview {
+            detailPage
+        } else {
+            detailStack
+        }
+    }
 
+    private var detailStack: some View {
+        NavigationStack {
+            detailPage
+                .navigationDestination(isPresented: $showsNextTrain) {
+                    if let nextDeparture {
+                        TripDetailView(departure: nextDeparture, stops: detailStops(for: nextDeparture),
+                            lineStations: lineStations, locationProvider: locationProvider,
+                            tripProgress: tripProgress, isNextTrainPreview: true,
+                            hasRoutedEstimate: hasRoutedEstimate, onEditBuffer: onEditBuffer, onRetryTravel: onRetryTravel, catchStatusAt: nextCatchStatusAt,
+                            onArrived: onNextArrived, onReturnToDepartures: onReturnToDepartures) { showsNextTrain = false }
+                    }
+                }
+        }
+        .presentationBackground(Color.patcoHeader)
+    }
+
+    private var detailPage: some View {
+        VStack(spacing: 0) {
             GeometryReader { viewport in
                 ScrollViewReader { scroll in
                     ScrollView {
                       LiveTimeline(interval: 30) { now in
                         let onBoard = !didCompleteTrip && presentation.isUnderway(at: now)
-                        VStack(alignment: .leading, spacing: 18) {
+                        VStack(alignment: .leading, spacing: 16) {
+                            if isNextTrainPreview {
+                                Label("Next train preview · Tracking unchanged", systemImage: "tram.fill")
+                                    .font(.headline)
+                            }
+                            if didCompleteTrip {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    Text("Tracking ended").font(.headline)
+                                        .accessibilityFocused($completionFocused)
+                                    Button(completionButtonTitle, action: onClose)
+                                        .buttonStyle(PATCOPrimaryButtonStyle())
+                                }
+                                .id("trip.completion")
+                            }
                             TripJourneySummary(presentation: presentation, didCompleteTrip: didCompleteTrip,
                                                catchStatusAt: catchStatusAt,
+                                               hasRoutedEstimate: hasRoutedEstimate,
+                                               onEditBuffer: onEditBuffer, onRetryTravel: onRetryTravel,
                                                nextDeparture: nextDeparture,
                                                onViewNextDeparture: { showsNextTrain = true },
-                                               onChangeDeparture: { showsDepartureSelection = true })
+                                               onChangeTrain: { showsChangeTrainConfirmation = true },
+                                               changingTracking: isChangingTracking || isCompletingTrip)
                             if onBoard { tripMap }
                             if onBoard && !dynamicTypeSize.isAccessibilitySize { tripStops }
                             VStack(alignment: .leading, spacing: 0) {
-                                Divider()
-                                Text("Trip options").font(.headline).accessibilityAddTraits(.isHeader).padding(.top, 12)
-                                liveActivityControls
-                                Divider()
-                                reminderControls
-                                Divider()
+                                PATCOSectionRule()
+                                if !isNextTrainPreview && !didCompleteTrip {
+                                    Text("Trip options").font(.headline).accessibilityAddTraits(.isHeader).padding(.top, 12)
+                                    liveActivityControls
+                                    PATCOSectionRule()
+                                    reminderControls
+                                }
                                 TripFareSummary(departure: departure) { selectedStationInformation = $0 }
                                 if !onBoard { Divider() }
                             }
@@ -232,6 +282,11 @@ struct TripDetailView: View {
                     #if DEBUG && targetEnvironment(simulator)
                     .defaultScrollAnchor(ProcessInfo.processInfo.arguments.contains("-arrivalStopsPreview") ? .bottom : .top)
                     #endif
+                    .onChange(of: didCompleteTrip) { _, completed in
+                        guard completed else { return }
+                        scroll.scrollTo("trip.completion", anchor: .top)
+                        completionFocused = true
+                    }
                     .onChange(of: trackingControlLayout) { _, layout in
                         guard let pending = pendingTrackingLayout,
                               pending.isActive == layout.isActive else { return }
@@ -252,17 +307,21 @@ struct TripDetailView: View {
             .coordinateSpace(name: "trip.details.viewport")
         }
         .background(PATCOHomeBackground())
-        .presentationBackground(Color.patcoHeader)
-        .sheet(isPresented: $showsNextTrain) {
-            if let nextDeparture {
-                TripDetailView(departure: nextDeparture, stops: detailStops(for: nextDeparture), lineStations: lineStations,
-                    locationProvider: locationProvider, tripProgress: tripProgress,
-                    isNextTrainPreview: true, catchStatusAt: nextCatchStatusAt,
-                    onArrived: onNextArrived) {
-                        showsNextTrain = false
-                    }
-                    .presentationDetents([.large])
+        .navigationTitle(isNextTrainPreview ? "Next Train" : dynamicTypeSize.isAccessibilitySize ? "Details" : "Departure Details")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(Color.patcoHeader, for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
+        .toolbarColorScheme(.dark, for: .navigationBar)
+        .toolbar { detailToolbar }
+        .alert("Change train?", isPresented: $showsChangeTrainConfirmation) {
+            Button("Stop tracking", role: .destructive) {
+                Task { await stopTracking(returnToDepartures: true) }
             }
+            .accessibilityIdentifier("trip.mismatch.confirm")
+            Button("Cancel", role: .cancel) {}
+                .accessibilityIdentifier("trip.mismatch.cancel")
+        } message: {
+            Text("Tracking will stop and reminders for this train will be removed. Choose the correct train from Departures.")
         }
         .patcoDialog("End trip at \(departure.destination.name)?", isPresented: $showsArrivalConfirmation,
                      message: "Your location does not confirm arrival. This will end tracking and show return departures.",
@@ -270,61 +329,28 @@ struct TripDetailView: View {
         .sheet(item: $selectedStationInformation) { destination in
             StationInformationSheet(destination: destination)
         }
-        .patcoDialog("Set reminder?", isPresented: $showsReminderConfirmation,
-                     message: pendingReminder.map { plan in
-                         "Notify at \(PATCOClock.accessibleTimeText(plan.fireDate)). \(plan.timingText)\(plan.minutesBefore == 0 ? "." : plan.kind == .leave ? " your estimated leave-by time." : " the scheduled departure.")\(plan.kind == .leave ? " Uses the current estimate, not continuous traffic updates." : "")"
-                     } ?? "", confirm: "Set reminder", onCancel: { pendingReminder = nil }, action: {
-            if let plan = pendingReminder {
+        .sheet(item: $pendingReminder) { review in
+            ReminderConfirmation(review: review, minutes: review.proposed.minutesBefore) { plan in
                 pendingReminder = nil
-                Task { await reminders.save(plan) }
+                guard let plan, plan.selectionKey == DepartureReminderPlan.selectionKey(for: departure),
+                      !didCompleteTrip, !departure.isRemovedBySpecialSchedule,
+                      !(presentation.hasTripProgress && presentation.session?.completed == true) else { return }
+                reminders.save(plan, replacing: review.existing)
             }
-        })
-        .sheet(isPresented: $showsDepartureSelection) {
-            NavigationStack {
-                List {
-                    PATCOBrandedSection { departureChoices }
-                }
-                .patcoSheetSurface()
-                .navigationTitle("Change Departure")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .topBarTrailing) {
-                    PATCOCloseButton(label: "Close departure selection") { showsDepartureSelection = false }
-                }.patcoFlatToolbar() }
-                .task {
-                    loadingDepartures = true
-                    let origin = departure.origin
-                    let destination = departure.destination
-                    let stopNames = stops.map { $0.station.name }
-                    let now = Date()
-                    alternativeDepartures = await SharedStorageExecutor.run {
-                        let store = PATCOScheduleStore()
-                        return store.departures(from: origin, to: destination,
-                            after: now.addingTimeInterval(-2 * 3600), limit: nil)
-                            .filter { !$0.isRemovedBySpecialSchedule
-                                && $0.departureDate <= now.addingTimeInterval(3600)
-                                && !ScheduledTripExpiration.hasExpired(arrivalDate: $0.arrivalDate, now: now) }
-                            .filter { candidate in
-                                candidate.trip.stopTimes
-                                    .filter { $0.sequence >= candidate.originTime.sequence && $0.sequence <= candidate.destinationTime.sequence }
-                                    .sorted { $0.sequence < $1.sequence }
-                                    .compactMap { store.station(for: $0.stopId)?.name } == stopNames
-                            }
-                    }.filter { $0.departureDate != departure.departureDate }
-                    loadingDepartures = false
-                }
-            }
-            .presentationBackground(Color.patcoHeader)
         }
         .task {
             refreshLiveActivityState()
             #if DEBUG && targetEnvironment(simulator)
             if ProcessInfo.processInfo.arguments.contains("-arrivalScreenPreview") { return }
             #endif
-            if let location = locationProvider.currentLocation {
+            if !isNextTrainPreview, let location = locationProvider.currentLocation {
                 Task { await tripProgress.record(location, stations: stops.map(\.station)) }
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: PATCOLiveActivityStarter.activityDidChangeNotification)) { _ in
+            refreshLiveActivityState()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             refreshLiveActivityState()
         }
         .environment(\.colorScheme, .light)
@@ -345,7 +371,48 @@ struct TripDetailView: View {
         }
     }
 
-    private var reminderControls: some View {
+    private struct ReminderConfirmation: View {
+        let review: ReminderReview
+        @State var minutes: Int
+        let finish: (DepartureReminderPlan?) -> Void
+
+        var body: some View {
+            let plan = review.proposed.withLeadMinutes(minutes)
+            LiveTimeline(interval: 1) { now in
+                let old = review.existing.flatMap { $0.fireDate > now ? $0 : nil }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        if let old {
+                            Text("Replace the \(PATCOClock.timeText(old.departure)) reminder for \(old.origin)?")
+                                .font(.title2.bold())
+                            Text("\(old.origin) to \(old.destination), \(PATCOClock.accessibleTimeText(old.departure)). Reminder at \(PATCOClock.accessibleTimeText(old.fireDate)).")
+                        } else {
+                            Text("Set reminder?").font(.title2.bold())
+                        }
+                        PATCOSectionRule()
+                        Text("\(plan.origin) to \(plan.destination), \(PATCOClock.accessibleTimeText(plan.departure))")
+                            .font(.headline)
+                        Stepper(value: $minutes, in: 0...15) {
+                            Text(minutes == 0 ? plan.timingText : "\(minutes) min before \(plan.kind == .leave ? "leave-by time" : "scheduled departure")")
+                        }
+                        if plan.kind == .leave {
+                            Text("Uses a fixed estimate that may be based on straight-line distance, not a route. It will not update automatically.").font(.footnote)
+                        }
+                        Text(plan.canSchedule(at: now) ? "Notify at \(PATCOClock.accessibleTimeText(plan.fireDate))" : "This reminder time has passed.")
+                        Button(old == nil ? "Set reminder" : "Replace") { finish(plan) }
+                            .buttonStyle(PATCOPrimaryButtonStyle())
+                            .disabled(!plan.canSchedule(at: now))
+                        Button(old == nil ? "Cancel" : "Keep", role: .cancel) { finish(nil) }
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .padding(24)
+                }
+            }
+            .presentationDetents([.medium, .large])
+        }
+    }
+
+    private func reminderDisclosure(at now: Date) -> some View {
         DisclosureGroup(isExpanded: $showsReminders) {
             LiveTimeline(interval: 30) { now in
                 VStack(alignment: .leading, spacing: 12) {
@@ -359,8 +426,12 @@ struct TripDetailView: View {
                             leadMinutes: reminders.preferredMinutes(kind))
                         let initialPlan = proposed.canSchedule(at: now) ? proposed : proposed.withLeadMinutes(0)
                         Toggle(isOn: Binding(get: { reminders.active(kind, for: departure) != nil }, set: { enabled in
-                            if enabled { pendingReminder = initialPlan; showsReminderConfirmation = true }
-                            else { reminders.cancel(kind) }
+                            if enabled {
+                                reminders.clearFeedback()
+                                pendingReminder = ReminderReview(proposed: initialPlan, existing: reminders.current(kind))
+                            } else if let active {
+                                reminders.cancel(active)
+                            }
                         })) {
                             Text(kind == .leave ? "Time to leave" : "Scheduled departure")
                                 .font(.subheadline)
@@ -377,7 +448,7 @@ struct TripDetailView: View {
                         }
                         if let active {
                             Stepper(value: Binding(get: { active.minutesBefore }, set: { minutes in
-                                Task { await reminders.save(active.withLeadMinutes(minutes)) }
+                                reminders.save(active.withLeadMinutes(minutes), replacing: active)
                             }), in: 0...15) {
                                 Text(active.timingText)
                                     .monospacedDigit()
@@ -390,12 +461,14 @@ struct TripDetailView: View {
                                 .font(.body)
                                 .accessibilityLabel("Reminder at \(PATCOClock.accessibleTimeText(active.fireDate))")
                             if kind == .leave {
-                                Text("Uses the estimated time to the station from when you set the reminder. It won't update automatically.")
+                                Text("Uses the original estimate, which may be based on straight-line distance. It won't update automatically.")
                                     .patcoMenuDescription()
                             }
                         }
                     }
-                    if let message = reminders.message {
+                    if reminders.isSaving(for: departure) {
+                        ProgressView("Setting reminder…").font(.subheadline).frame(minHeight: 44)
+                    } else if let message = reminders.message(for: departure, at: now) {
                         Text(message).font(.footnote).foregroundStyle(.secondary)
                     }
                 }
@@ -403,8 +476,11 @@ struct TripDetailView: View {
             }
         } label: {
             VStack(alignment: .leading, spacing: 3) {
-                Text("Reminders")
+                Label("Reminders", systemImage: "bell")
+                    .accessibilityIdentifier("trip.reminders")
                 if !showsReminders {
+                    Text("When to leave and when the train departs")
+                        .patcoMenuDescription()
                     ForEach(DepartureReminderPlan.Kind.allCases, id: \.self) { kind in
                         if let plan = reminders.active(kind, for: departure) {
                             let name = kind == .leave ? "Leave" : "Departure"
@@ -418,10 +494,28 @@ struct TripDetailView: View {
         .disclosureGroupStyle(PATCODisclosureStyle())
     }
 
+    private var reminderControls: some View {
+        let fireDates = DepartureReminderPlan.Kind.allCases.compactMap {
+            reminders.active($0, for: departure)?.fireDate
+        }
+        let changes = ([Date(), departure.departureDate] + fireDates).sorted()
+        return TimelineView(.explicit(changes)) { _ in
+            let now = Date()
+            if now < departure.departureDate || fireDates.contains(where: { $0 > now }) {
+                reminderDisclosure(at: now)
+                PATCOSectionRule()
+            }
+        }
+        .onChange(of: DepartureReminderPlan.selectionKey(for: departure)) {
+            pendingReminder = nil
+            reminders.select(departure)
+        }
+        .onDisappear { reminders.dismiss(departure) }
+    }
+
     private var tripSpeed: some View {
         LiveTimeline(interval: 1) { now in
-            if !didCompleteTrip, presentation.hasTripProgress,
-               presentation.session?.isActive(at: now) == true,
+            if !didCompleteTrip, presentation.isUnderway(at: now),
                TripSpeedPresentation.isDuringTrip(departure: departure.departureDate,
                    arrival: departure.arrivalDate, now: now),
                let location = locationProvider.currentLocation,
@@ -460,56 +554,36 @@ struct TripDetailView: View {
         """
     }
 
-    @ViewBuilder private var departureChoices: some View {
-        if loadingDepartures { ProgressView() }
-        else if alternativeDepartures.isEmpty { Text("No other departures available.") }
-        ForEach(alternativeDepartures) { candidate in
-            Button {
-                Task { await changeDeparture(to: candidate) }
-            } label: {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(PATCOClock.timeText(candidate.departureDate))
-                        .font(.headline)
-                    Text("Scheduled arrival \(PATCOClock.timeText(candidate.arrivalDate))")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+    @ToolbarContentBuilder
+    private var detailToolbar: some ToolbarContent {
+        if !departure.isRemovedBySpecialSchedule {
+            ToolbarItem(placement: isNextTrainPreview ? .topBarTrailing : .topBarLeading) {
+                ShareLink(item: sharedTripText) {
+                    Image(systemName: "square.and.arrow.up").frame(width: 44, height: 44)
                 }
-            }
-            .disabled(isChangingTracking)
+                .accessibilityLabel("Share scheduled trip")
+                .accessibilityIdentifier("trip.share")
+            }.patcoFlatToolbar()
         }
-        if let liveActivityMessage { Text(liveActivityMessage) }
+        if !isNextTrainPreview {
+            ToolbarItem(placement: .topBarTrailing) {
+                PATCOCloseButton(label: "Close trip details", action: onClose)
+                    .frame(minWidth: 44, minHeight: 44)
+            }.patcoFlatToolbar()
+        }
     }
 
-    private var sheetHeader: some View {
-        ZStack {
-            Text("Departure Details")
-                .font(.title3.weight(.bold))
-                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                .padding(.horizontal, 54)
-                .foregroundStyle(Color.patcoSurfaceText)
-                .frame(maxWidth: .infinity)
-
-            HStack {
-                if !departure.isRemovedBySpecialSchedule {
-                    ShareLink(item: sharedTripText) {
-                        Image(systemName: "square.and.arrow.up")
-                            .font(.system(size: 20, weight: .semibold))
-                    }
-                    .buttonStyle(PATCOToolbarButtonStyle())
-                    .accessibilityLabel("Share scheduled trip")
-                    .accessibilityIdentifier("trip.share")
-                }
-                Spacer()
-
-                if isNextTrainPreview {
-                    Button(action: onClose) { Image(systemName: "chevron.left") }
-                        .buttonStyle(PATCOToolbarButtonStyle())
-                        .accessibilityLabel("Back to original departure")
-                } else {
-                    PATCOCloseButton(label: "Close trip details", action: onClose)
-                }
+    private func optionsStatus(tracking: Bool) -> String {
+        var items: [String] = []
+        if tracking { items.append("Tracking stops") }
+        if isLiveActivityShowing { items.append("Lock Screen schedule") }
+        for kind in DepartureReminderPlan.Kind.allCases {
+            if let plan = reminders.active(kind, for: departure) {
+                let name = kind == .leave ? "Leave" : "Departure"
+                items.append("\(name) reminder at \(PATCOClock.accessibleTimeText(plan.fireDate))")
             }
         }
+        return items.joined(separator: " · ")
     }
 
     private var liveActivityControls: some View {
@@ -520,50 +594,68 @@ struct TripDetailView: View {
                 Button(completionButtonTitle, action: onClose)
                     .buttonStyle(PATCOPrimaryButtonStyle())
             } else if presentation.canTrack(at: now) {
-                VStack(alignment: .leading, spacing: 0) {
-                    Toggle(isOn: Binding(get: { activeJourney }, set: { enabled in
-                        pendingTrackingLayout = TrackingControlLayout(
-                            frame: trackingControlLayout.frame, isActive: enabled)
-                        if enabled {
-                            bluetoothStationTest.requestPermissionForTracking()
-                            Task { await startTracking() }
+                TimelineView(.explicit([min(now, departure.departureDate), departure.departureDate])) { _ in
+                    VStack(alignment: .leading, spacing: 0) {
+                        let status = optionsStatus(tracking: activeJourney)
+                        if !status.isEmpty {
+                            Text(status).patcoMenuDescription().padding(.vertical, 6)
                         }
-                        else { Task { await stopTracking() } }
-                    })) {
-                        Label("Track trip progress", systemImage: "location.fill")
-                            .patcoMenuTitle()
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .frame(minHeight: 54)
-                    .accessibilityIdentifier(activeJourney ? "trip.stop" : "trip.start")
-                    .tint(Color.patcoAccent)
-                    .id("trip.tracking.control")
-                    .onGeometryChange(for: TrackingControlLayout.self) { geometry in
-                        TrackingControlLayout(frame: geometry.frame(in: .named("trip.details.viewport")),
-                                              isActive: activeJourney)
-                    } action: { layout in
-                        trackingControlLayout = layout
-                    }
+                        Toggle(isOn: Binding(get: { activeJourney }, set: { enabled in
+                            pendingTrackingLayout = TrackingControlLayout(
+                                frame: trackingControlLayout.frame, isActive: enabled)
+                            if enabled {
+                                bluetoothStationTest.requestPermissionForTracking()
+                                Task { await startTracking() }
+                            }
+                            else { Task { await stopTracking() } }
+                        })) {
+                            Label("Track train station stops", systemImage: "location.fill")
+                                .patcoMenuTitle()
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(minHeight: 54)
+                        .accessibilityIdentifier(activeJourney ? "trip.stop" : "trip.start")
+                        .tint(Color.patcoAccent)
+                        .id("trip.tracking.control")
+                        .onGeometryChange(for: TrackingControlLayout.self) { geometry in
+                            TrackingControlLayout(frame: geometry.frame(in: .named("trip.details.viewport")),
+                                                  isActive: activeJourney)
+                        } action: { layout in
+                            trackingControlLayout = layout
+                        }
 
-                    Divider()
+                        PATCOSectionRule()
 
-                    Toggle(isOn: Binding(get: { isLiveActivityShowing }, set: { _ in
-                        Task { await toggleLiveActivity() }
-                    })) {
-                        Label("Show departure on Lock Screen", systemImage: "platter.filled.top.and.arrow.up.iphone")
-                            .patcoMenuTitle()
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .frame(minHeight: 54)
-                    .tint(Color.patcoAccent)
-                    .accessibilityIdentifier("trip.lockScreen")
-                    .disabled(!isLiveActivityShowing && !liveActivitiesEnabled)
+                        let startWindowClosed = !isLiveActivityShowing && Date() >= departure.departureDate
+                        Toggle(isOn: Binding(get: { isLiveActivityShowing }, set: { enabled in
+                            Task { await setLiveActivity(enabled) }
+                        })) {
+                            Label("Show schedule on Lock Screen", systemImage: "platter.filled.top.and.arrow.up.iphone")
+                                .patcoMenuTitle()
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(minHeight: 54)
+                        .tint(Color.patcoAccent)
+                        .accessibilityIdentifier("trip.lockScreen")
+                        .disabled(startWindowClosed || lockScreenAvailabilityMessage != nil)
 
-                    if let liveActivityStatusMessage {
-                        Text(liveActivityStatusMessage)
-                            .patcoMenuDescription()
-                            .multilineTextAlignment(.center)
-                            .frame(maxWidth: .infinity, alignment: .center)
+                        if startWindowClosed {
+                            Text("This trip can only be added to the Lock Screen before its scheduled departure at \(presentation.departureTimeText).")
+                                .patcoMenuDescription()
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.bottom, 8)
+                        } else if let lockScreenAvailabilityMessage {
+                            Text(lockScreenAvailabilityMessage)
+                                .patcoMenuDescription()
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.bottom, 8)
+                        }
+                        if let liveActivityMessage, liveActivityMessage != lockScreenAvailabilityMessage {
+                            Text(liveActivityMessage)
+                                .patcoMenuDescription()
+                                .multilineTextAlignment(.center)
+                                .frame(maxWidth: .infinity, alignment: .center)
+                        }
                     }
                 }
                 .disabled(isChangingTracking || isCompletingTrip)
@@ -573,9 +665,13 @@ struct TripDetailView: View {
 
     private var arrivalAction: some View {
         LiveTimeline(interval: 30) { now in
-            if !didCompleteTrip, presentation.hasTripProgress,
+            if !isNextTrainPreview, !didCompleteTrip, presentation.hasTripProgress,
                tripProgress.session?.isActive(at: now) == true,
                presentation.canTrack(at: now), now >= departure.departureDate {
+                if completionFailed {
+                    Text("Couldn't save arrival. Check the selected route and try again.")
+                        .patcoMenuDescription()
+                }
                 Button {
                     if isNearDestination { Task { await completeTrip() } }
                     else { showsArrivalConfirmation = true }
@@ -609,25 +705,6 @@ struct TripDetailView: View {
             .compactMap { time in store.station(for: time.stopId).map { TripDetailStop(station: $0, stopTime: time) } }
     }
 
-    private func changeDeparture(to candidate: Departure) async {
-        guard !isChangingTracking else { return }
-        isChangingTracking = true
-        defer { isChangingTracking = false }
-        let candidateStops = detailStops(for: candidate)
-        liveActivityMessage = await TripTrackingController.start(departure: candidate, stops: candidateStops,
-            locationProvider: locationProvider, tripProgress: tripProgress)
-        if liveActivityMessage == nil {
-            if PATCOLiveActivityStarter.isShowing(departure: departure) {
-                _ = await PATCOLiveActivityStarter.stop(departure: departure, tripProgress: tripProgress)
-                _ = await PATCOLiveActivityStarter.start(departure: candidate, stops: candidateStops,
-                    tripProgress: tripProgress)
-            }
-            showsDepartureSelection = false
-            onDepartureChanged(candidate)
-            onClose()
-        }
-    }
-
     @MainActor
     private func startTracking() async {
         guard !isChangingTracking, !isCompletingTrip else { return }
@@ -640,25 +717,28 @@ struct TripDetailView: View {
     }
 
     @MainActor
-    private func stopTracking() async {
+    private func stopTracking(returnToDepartures: Bool = false) async {
         guard !isChangingTracking, !isCompletingTrip, presentation.hasTripProgress, let key = tripProgress.session?.key else { return }
+        guard !returnToDepartures || presentation.hasDepartureMismatch(at: Date()) else { return }
         isChangingTracking = true
         defer { isChangingTracking = false }
         liveActivityMessage = await TripTrackingController.cancel(key: key, departure: departure,
                                                                 locationProvider: locationProvider, tripProgress: tripProgress)
         if liveActivityMessage != nil { pendingTrackingLayout = nil }
         refreshLiveActivityState()
+        if returnToDepartures && liveActivityMessage == nil { onReturnToDepartures() }
     }
 
     @MainActor
     private func completeTrip() async {
         guard !isChangingTracking, !isCompletingTrip else { return }
+        completionFailed = false
         isCompletingTrip = true
         defer { isCompletingTrip = false }
         await onArrived()
         await tripProgress.synchronize()
         guard presentation.hasTripProgress, tripProgress.session?.completed == true else {
-            liveActivityMessage = "Unable to complete this trip. Check the selected route and try again."
+            completionFailed = true
             return
         }
         didCompleteTrip = true
@@ -667,21 +747,23 @@ struct TripDetailView: View {
     }
 
     @MainActor
-    private var liveActivityStatusMessage: String? {
-        liveActivityMessage ?? (liveActivitiesEnabled ? nil : "Live Activities are disabled in Settings.")
+    private var lockScreenAvailabilityMessage: String? {
+        isLiveActivityShowing || liveActivitiesEnabled ? nil : "Live Activities are disabled in Settings."
     }
 
     @MainActor
-    private func toggleLiveActivity() async {
+    private func setLiveActivity(_ enabled: Bool) async {
         guard !isChangingTracking, !isCompletingTrip else { return }
         isChangingTracking = true
         defer { isChangingTracking = false }
         refreshLiveActivityState()
+        guard enabled != isLiveActivityShowing else { return }
 
         let message: String
         if isLiveActivityShowing {
             message = await PATCOLiveActivityStarter.stop(departure: departure, tripProgress: tripProgress)
         } else {
+            guard liveActivitiesEnabled, Date() < departure.departureDate else { return }
             message = await PATCOLiveActivityStarter.start(departure: departure, stops: stops, tripProgress: tripProgress)
         }
 

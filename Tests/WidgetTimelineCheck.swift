@@ -176,10 +176,9 @@ struct WidgetTimelineCheck {
         XCTAssertTrue(!appSource.contains("lastDeparturesUpdatedAt"))
         XCTAssertTrue(appSource.contains("scheduleFeedLastCheckedAt: model.schedule.store.scheduleFeedLastCheckedAt"))
         let toolbar = try! String(contentsOfFile: "NextPATCOTrain/HomeDeparturesHeader.swift", encoding: .utf8)
-        XCTAssertTrue(toolbar.contains("if scheduleFeedLastCheckedAt == nil {"))
-        XCTAssertTrue(toolbar.contains("Text(\"Using bundled schedule\")"))
-        XCTAssertTrue(infoSource.contains("value: scheduleFeedCheckText"))
-        XCTAssertTrue(infoSource.contains("return scheduleFeedLastCheckedAt.formatted("))
+        XCTAssertFalse(toolbar.contains("Using bundled schedule"))
+        XCTAssertTrue(infoSource.contains("checkStatus(\"Regular timetable\", last: scheduleFeedLastCheckedAt"))
+        XCTAssertTrue(infoSource.contains("last.formatted(date: .omitted, time: .shortened)"))
         let suite = "WidgetReachabilityCheck.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }

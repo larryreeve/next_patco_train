@@ -3,8 +3,8 @@ import SwiftUI
 struct HomeDeparturesHeader: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let stationName: String?
+    let isExampleRoute: Bool
     let futureScheduleDateLabel: String?
-    let scheduleFeedLastCheckedAt: Date?
     let currentReachabilityMode: StationTravelMode?
     let reachabilityGuidance: (title: String, detail: String?, systemImage: String)?
     let allowsTravelGuidance: Bool
@@ -18,7 +18,6 @@ struct HomeDeparturesHeader: View {
     let openDirections: () -> Void
     let refresh: () -> Void
     let selectMode: (StationTravelMode) -> Void
-    let useAutomaticMode: () -> Void
 
     private var showsTravelGuidance: Bool {
         allowsTravelGuidance && currentReachabilityMode != nil && reachabilityGuidance != nil
@@ -31,17 +30,7 @@ struct HomeDeparturesHeader: View {
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
                 : AnyLayout(HStackLayout(alignment: .center, spacing: 8))
             headerLayout {
-                VStack(alignment: .leading, spacing: 2) {
-                    departuresHeading
-
-                    if scheduleFeedLastCheckedAt == nil {
-                        Text("Using bundled schedule")
-                        .patcoMenuDescription()
-                        .foregroundStyle(Color.patcoSurfaceText.opacity(0.52))
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.leading, 2)
-                    }
-                }
+                departuresHeading
                 if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 2) }
                 departureActions
                     .fixedSize(horizontal: true, vertical: false)
@@ -60,10 +49,15 @@ struct HomeDeparturesHeader: View {
                 .accessibilityIdentifier("departures.atStation")
         } else if showsTravelGuidance, let currentReachabilityMode, let reachabilityGuidance {
             let controls = HStack(spacing: 4) {
-                travelModePicker(selected: currentReachabilityMode)
+                travelModePicker(selected: currentReachabilityMode).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 directionsButton
             }
             let details = Group {
+                if reachabilityGuidance.title == "Drive time unavailable" {
+                    Button("Retry", action: refresh)
+                        .font(.callout.bold()).foregroundStyle(Color.patcoWine)
+                        .disabled(isRefreshInProgress)
+                }
                 if let detail = reachabilityGuidance.detail {
                     Text(detail)
                         .font(.footnote.weight(.semibold))
@@ -82,11 +76,11 @@ struct HomeDeparturesHeader: View {
                     controls
                     VStack(alignment: .leading, spacing: 2) {
                         ZStack(alignment: .leading) {
-                            if currentReachabilityMode == .driving, let stationName {
-                                Text("At \(stationName) at 10:00 AM\nif you leave now")
+                            if let stationName {
+                                Text("Leave now · Arrive at\n\(stationName.replacingOccurrences(of: " and ", with: " & ")) at 10:00 AM")
                                     .hidden().accessibilityHidden(true)
                             }
-                            Text(reachabilityGuidance.title.replacingOccurrences(of: " if you leave now", with: "\nif you leave now"))
+                            Text(reachabilityGuidance.title.replacingOccurrences(of: "Leave now · Arrive at ", with: "Leave now · Arrive at\n"))
                                 .accessibilityLabel(reachabilityGuidance.title)
                         }
                         details
@@ -110,7 +104,8 @@ struct HomeDeparturesHeader: View {
     }
 
     private var departuresHeading: some View {
-        Text(futureScheduleDateLabel.map { "Departures for \($0)" } ?? "Scheduled Departures")
+        let heading = futureScheduleDateLabel.map { "Departures for \($0)" } ?? "Scheduled Departures"
+        return Text(isExampleRoute ? "\(heading) · Example route" : heading)
             .font(.headline.weight(.semibold))
             .foregroundStyle(Color.patcoCharcoal)
             .fixedSize(horizontal: false, vertical: true)
@@ -124,10 +119,10 @@ struct HomeDeparturesHeader: View {
             Button {
                 refresh()
             } label: {
-                departureActionLabel(
-                    image: isRefreshInProgress ? "hourglass" : "arrow.clockwise",
-                    title: "Refresh"
-                )
+                PATCORefreshIcon(busy: isRefreshInProgress)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+                    .help("Refresh departures")
             }
             .buttonStyle(.plain)
             .foregroundStyle(Color.patcoSurfaceText.opacity(0.58))
@@ -158,51 +153,27 @@ struct HomeDeparturesHeader: View {
     }
 
     private func travelModePicker(selected: StationTravelMode) -> some View {
-        return Group {
-            HStack(spacing: 0) {
-                travelModeControl(label: "Car", image: "car.fill", mode: .driving, selected: selected)
-                travelModeControl(label: "Walk", image: "figure.walk", mode: .walking, selected: selected)
-            }
-            .background(Color.patcoSurfaceText.opacity(0.10), in: Capsule())
+        HStack(spacing: 0) {
+            modeButton("Car", active: selected == .driving, symbol: "car.fill") { selectMode(.driving) }
+            modeButton("Walk", active: selected == .walking, symbol: "figure.walk") { selectMode(.walking) }
         }
+        .background(Color.patcoSurfaceText.opacity(0.10), in: Capsule())
     }
 
-    @ViewBuilder
-    private func travelModeControl(label: String, image: String, mode: StationTravelMode, selected: StationTravelMode) -> some View {
-        let manual = isManualMode
-        let controlLabel = Label(label, systemImage: image)
-                .font(.caption.weight(.bold))
-                .labelStyle(.titleAndIcon)
+    private func modeButton(_ title: String, active: Bool, symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: symbol).accessibilityHidden(true)
+                Text(title)
+            }
+                .font(.footnote.weight(active ? .semibold : .medium))
                 .padding(.horizontal, 12)
-                .frame(minHeight: 34)
-                .foregroundStyle(mode == selected ? Color.white : Color.patcoSurfaceText.opacity(0.88))
-                .background(mode == selected ? Color.patcoWine : .clear, in: Capsule())
-        if mode == selected {
-            Menu {
-                Text(manual ? "Manually selected" : "Automatically selected")
-                Button("Use Automatic", systemImage: "arrow.triangle.2.circlepath") {
-                    useAutomaticMode()
-                }
-                Button("Use \(label) manually", systemImage: image) {
-                    selectMode(mode)
-                }
-            } label: {
-                controlLabel
-            }
-            .accessibilityLabel("\(label) travel mode settings")
-            .accessibilityValue(manual ? "Manual" : "Automatic")
-            .accessibilityAddTraits(.isSelected)
-        } else {
-            Button {
-                selectMode(mode)
-            } label: {
-                controlLabel
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Use \(label.lowercased()) reachability")
+                .frame(minWidth: 78, minHeight: 44)
+                .foregroundStyle(active ? Color.white : Color.patcoCharcoal)
+                .background(active ? Color.patcoWine : .clear, in: Capsule())
         }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .accessibilityValue(active ? (isManualMode ? "Manual" : "Automatic") : "")
     }
-
-
-
 }

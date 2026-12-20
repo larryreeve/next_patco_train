@@ -144,7 +144,7 @@ enum TrainCatchStatus {
         switch self {
         case .comfortable, .tight:
             let minutes = Int(floor(leaveByDate.timeIntervalSince(now) / 60))
-            let countdown = minutes < 1 ? "Leave now" : "Leave in \(minutes) min"
+            let countdown = minutes < 1 ? "Leave now" : "Leave in \(Self.formattedDuration(minutes: minutes))"
             if case .tight = self { return "Tight · \(countdown)" }
             return countdown
         case .atStation, .probablyMissed, .tooLate:
@@ -154,8 +154,7 @@ enum TrainCatchStatus {
 
     private var missedByText: String {
         let minutes = max(1, Int(ceil(abs(leaveByDate?.timeIntervalSinceNow ?? 0) / 60)))
-        let unit = minutes == 1 ? "min" : "mins"
-        return "You'd miss this train by about \(minutes) \(unit)"
+        return "You'd miss this train by about \(Self.formattedDuration(minutes: minutes, pluralize: true))"
     }
 
     func stationArrivalSummary(at stationName: String) -> (title: String, detail: String, arrivalTime: String, mode: StationTravelMode)? {
@@ -228,7 +227,7 @@ enum TrainCatchStatus {
         }
 
         let minutesRemaining = Int(floor(secondsRemaining / 60))
-        let minuteText = minutesRemaining == 1 ? "1 min" : "\(minutesRemaining) mins"
+        let minuteText = Self.formattedDuration(minutes: minutesRemaining, pluralize: true)
         return "Leave in \(minuteText) (about \(timeText))"
     }
 
@@ -337,13 +336,13 @@ enum TrainCatchStatus {
         }
     }
 
-    private var formattedTravelTime: String {
+    var formattedTravelTime: String {
         Self.formattedDuration(minutes: travelMinutes)
     }
 
-    private static func formattedDuration(minutes: Int) -> String {
+    static func formattedDuration(minutes: Int, pluralize: Bool = false) -> String {
         guard minutes >= 60 else {
-            return "\(minutes) min"
+            return pluralize && minutes != 1 ? "\(minutes) mins" : "\(minutes) min"
         }
 
         let hours = minutes / 60

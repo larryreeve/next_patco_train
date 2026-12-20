@@ -1,12 +1,14 @@
 import SwiftUI
 
 struct DepartureRow: View {
+    var approximate = false
     let departure: Departure
     let lineStations: [Station]
     let catchStatus: TrainCatchStatus?
     let hidesDayLabel: Bool
     let showsCountdown: Bool
     let isPrimaryLikelyDeparture: Bool
+    var followsUnlikelyDeparture = false
     let now: Date
     let onSelect: () -> Void
 
@@ -18,8 +20,9 @@ struct DepartureRow: View {
         let served = Set(departure.trip.stopTimes.map(\.stopId))
         let intermediate = lineStations[(min(origin, destination) + 1)..<max(origin, destination)]
         let skipped = intermediate.filter { !served.contains($0.id) }
-        guard let first = skipped.first else { return nil }
-        return skipped.count == 1 ? "Skips \(first.name)" : "Skips \(skipped.count) stations"
+        guard !skipped.isEmpty else { return nil }
+        let names = skipped.map(\.name)
+        return "Skips " + (origin < destination ? names : Array(names.reversed())).joined(separator: ", ")
     }
 
     private var showsUrgentLeaveCountdown: Bool {
@@ -59,6 +62,11 @@ struct DepartureRow: View {
         }
 
         var label = "Scheduled departure \(departureTime), arrival \(arrivalTime)"
+        if isPrimaryLikelyDeparture { label += ", first train you're likely to catch" }
+        if showsCountdown, let elapsed = scheduledMinutesAgo {
+            label += elapsed == 0 ? ", scheduled less than a minute ago"
+                : ", scheduled \(elapsed) \(elapsed == 1 ? "minute" : "minutes") ago"
+        }
         if let skippedStationNote { label += ", " + skippedStationNote }
         if !hidesDayLabel, let departureDayText { label = departureDayText + ", " + label }
         if let catchStatus { label += ", " + guidanceText(for: catchStatus) }
@@ -72,10 +80,25 @@ struct DepartureRow: View {
         VStack(alignment: .leading, spacing: 4) {
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .firstTextBaseline, spacing: 7) {
-                    departureTimeLabel.fixedSize()
-                    arrivalTimeLabel.fixedSize()
+                    ZStack(alignment: .leading) {
+                        Text("00:00 AM").font(.title3.bold().monospacedDigit())
+                            .hidden().accessibilityHidden(true)
+                        departureTimeLabel
+                    }.fixedSize()
+                    ZStack(alignment: .leading) {
+                        Text("Arrives 00:00 AM").patcoMenuDescription().monospacedDigit()
+                            .hidden().accessibilityHidden(true)
+                        arrivalTimeLabel
+                    }.fixedSize()
                     Spacer(minLength: 8)
-                    countdownAndDisclosure.fixedSize()
+                    ZStack(alignment: .trailing) {
+                        if showsCountdown {
+                            Text("in 1h 59m").font(.callout.weight(.semibold).monospacedDigit())
+                                .padding(.trailing, 25)
+                                .hidden().accessibilityHidden(true)
+                        }
+                        countdownAndDisclosure
+                    }.fixedSize()
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(alignment: .firstTextBaseline, spacing: 7) {
@@ -118,6 +141,7 @@ struct DepartureRow: View {
     private var arrivalTimeLabel: some View {
         Text("Arrives \(arrivalTimeText)")
             .patcoMenuDescription()
+            .monospacedDigit()
             .opacity(departure.isRemovedBySpecialSchedule ? 0.65 : 1)
             .strikethrough(departure.isRemovedBySpecialSchedule, color: Color.patcoWine)
             .lineLimit(1)
@@ -128,7 +152,7 @@ struct DepartureRow: View {
         HStack(alignment: .firstTextBaseline, spacing: 7) {
             if showsCountdown && !departure.isRemovedBySpecialSchedule {
                 Text(minutesUntilText)
-                    .font(.headline)
+                    .font(.callout.weight(.semibold).monospacedDigit())
                     .foregroundStyle(Color.patcoCharcoal)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
@@ -186,7 +210,8 @@ struct DepartureRow: View {
         case .probablyMissed, .tooLate: return "Unlikely to make"
         default: break
         }
-        return showsUrgentLeaveCountdown ? status.leaveCountdownText(at: now) : status.primaryGuidanceText
+        let text = showsUrgentLeaveCountdown ? status.leaveCountdownText(at: now) : status.primaryGuidanceText
+        return approximate && status.leaveByDate != nil ? "Approx. " + text : text
     }
 
     private var departureTimeText: String {
@@ -210,10 +235,14 @@ struct DepartureRow: View {
     @ViewBuilder
     private var scheduleChangeBorder: some View {
         if isPrimaryLikelyDeparture && !departure.isRemovedBySpecialSchedule {
+            RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(Color.patcoSuccess.opacity(followsUnlikelyDeparture ? 0.55 : 0.3),
+                              lineWidth: followsUnlikelyDeparture ? 2 : 1)
+                .allowsHitTesting(false)
             HStack(spacing: 0) {
                 RoundedRectangle(cornerRadius: 2)
-                    .fill(Color.patcoSuccess.opacity(0.65))
-                    .frame(width: 3)
+                    .fill(Color.patcoSuccess.opacity(0.85))
+                    .frame(width: 4)
                     .padding(.vertical, 10)
                 Spacer(minLength: 0)
             }
@@ -279,12 +308,16 @@ struct DepartureRow: View {
         PATCOClock.timeText(departure.arrivalDate, relativeTo: departure.departureDate)
     }
 
+    private var scheduledMinutesAgo: Int? {
+        let elapsed = now.timeIntervalSince(departure.departureDate)
+        return elapsed > 0 ? Int(elapsed / 60) : nil
+    }
+
     private var minutesUntilText: String {
-        let interval = departure.departureDate.timeIntervalSinceNow
-        if interval < 0 {
-            let elapsed = Int(floor(-interval / 60))
-            return elapsed == 0 ? "Scheduled <1m ago" : "Scheduled \(elapsed)m ago"
+        if let elapsed = scheduledMinutesAgo {
+            return elapsed == 0 ? "Sched. <1m ago" : "Sched. \(elapsed)m ago"
         }
+        let interval = departure.departureDate.timeIntervalSince(now)
         let minutes = Int(ceil(interval / 60))
         if minutes <= 0 {
             return "Now"

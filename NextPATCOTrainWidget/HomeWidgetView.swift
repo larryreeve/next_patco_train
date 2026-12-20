@@ -30,7 +30,8 @@ struct NextPATCOTrainWidgetEntryView: View {
                 .frame(width: 7, height: 7)
                 .layoutPriority(1)
                 .accessibilityLabel(Text(outcome.rawValue))
-            let time = PATCOClock.formattedTime(entry.refreshedAt, format: "hh:mm:ss", timeZone: entry.timeZone)
+            let time = entry.refreshedAt.formatted(Date.FormatStyle(date: .omitted, time: .standard,
+                calendar: PATCOClock.calendar, timeZone: entry.timeZone))
             ViewThatFits(in: .horizontal) {
                 Text(time)
                     .font(.system(size: widgetFamily == .systemSmall ? 10 : 12, weight: .medium))
@@ -54,10 +55,12 @@ struct NextPATCOTrainWidgetEntryView: View {
         .accessibilityLabel(Text(entry.fullRouteTitle ?? entry.routeTitle))
     }
 
+    private var controlSize: CGFloat { widgetFamily == .systemSmall ? 28 : 30 }
+
     var body: some View {
         let small = widgetFamily == .systemSmall
         VStack(alignment: .leading, spacing: small ? 2 : 4) {
-            HStack(spacing: 5) {
+            HStack(alignment: .top, spacing: 5) {
                 VStack(alignment: .leading, spacing: 1) {
                     routeLabel
                         .font(.system(size: small ? 13 : 16, weight: .semibold))
@@ -69,11 +72,12 @@ struct NextPATCOTrainWidgetEntryView: View {
                         HStack(spacing: 3) { refreshIndicator }
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: controlSize, alignment: .leading)
                 WidgetRouteControls(originId: entry.originId,
+                                    refreshing: entry.workingAction == .refresh,
                                     mode: entry.isAtStation ? nil : entry.reachabilityMode,
                                     routeRevision: small ? nil : entry.routeRevision,
-                                    refreshDate: entry.refreshedAt, size: small ? 28 : 30)
+                                    refreshDate: entry.refreshedAt, size: controlSize)
                     .layoutPriority(2)
             }
             if small { scheduleBanner }
@@ -108,6 +112,7 @@ struct NextPATCOTrainWidgetEntryView: View {
                     .tint(.white)
             }
         }
+        .coordinateSpace(name: "trainWidgetContent")
         .padding(.horizontal, small ? 10 : 16)
         .padding(.vertical, small ? 8 : 10)
         .containerBackground(for: .widget) {
@@ -205,6 +210,16 @@ struct NextPATCOTrainWidgetEntryView: View {
         return WidgetTimelinePolicy.leaveByMessage(deadline: deadline, guidanceTimestamp: stamp, at: entry.date)
     }
 
+    private var tightDepartureTime: String? {
+        guard recommendedID == nil, let expiry = entry.recommendationExpiry, entry.date < expiry,
+              let train = displayedDepartures.first(where: {
+                  $0.departureDate > entry.date && entry.catchStatuses[$0.id] == .tight
+              }) else { return nil }
+        let time = departureTimeText(for: train)
+        guard displayedDepartures.filter({ departureTimeText(for: $0) == time }).count == 1 else { return nil }
+        return time
+    }
+
     private var modeName: String? {
         entry.reachabilityMode.map { $0 == .driving ? "Drive" : "Walk" }
     }
@@ -250,7 +265,7 @@ struct NextPATCOTrainWidgetEntryView: View {
             .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
         }
-        .toggleStyle(WidgetActionStyle(workingLabel: "Updating train times", progressFont: footerFont))
+        .toggleStyle(WidgetActionStyle(workingLabel: "Updating train times", progressFont: footerFont, refreshSize: controlSize))
         .buttonStyle(.plain)
         .accessibilityLabel(Text(message))
         .accessibilityHint("Refreshes train times and available travel estimates")
@@ -289,7 +304,7 @@ struct NextPATCOTrainWidgetEntryView: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("You’re at \(name) station")
             } else if let stamp = entry.lastAtOrigin {
-                let time = PATCOClock.formattedTime(stamp, format: "h:mm a", timeZone: entry.timeZone)
+                let time = PATCOClock.timeText(stamp)
                 let name = entry.originName.map { "\($0) station" } ?? "your station"
                 refreshFooter("Last location: \(name) at \(time). Refresh location.") {
                     ViewThatFits(in: .horizontal) {
@@ -322,7 +337,7 @@ struct NextPATCOTrainWidgetEntryView: View {
                 HStack(spacing: 4) {
                     Text(leave).fontWeight(.semibold).fixedSize()
                     if widgetFamily != .systemSmall, leave != "Leave now", let stamp = entry.estimateUpdatedAt {
-                        let time = PATCOClock.formattedTime(stamp, format: "h:mm a", timeZone: entry.timeZone)
+                        let time = PATCOClock.timeText(stamp)
                         ViewThatFits(in: .horizontal) {
                             Text("· \(modeName ?? "Travel") estimate as of \(time)").fixedSize()
                             Text("· Estimate as of \(time)").fixedSize()
@@ -332,8 +347,15 @@ struct NextPATCOTrainWidgetEntryView: View {
                     }
                 }
             } else if hasCurrentCatchability && !entry.catchStatuses.isEmpty {
-                if entry.catchStatuses.values.contains(.tight) {
-                    Text("Leave now to catch this train.")
+                if let time = tightDepartureTime {
+                    ViewThatFits(in: .horizontal) {
+                        Text("\(time) is tight · Leave now").fixedSize()
+                        Text("\(time) is tight\nLeave now")
+                    }
+                    .fontWeight(.semibold)
+                    .layoutPriority(1)
+                } else if entry.catchStatuses.values.contains(.tight) {
+                    Text("Check travel time to the station.")
                 } else if entry.catchStatuses.values.allSatisfy({ $0 == .likelyMiss }) {
                     Text("You may not reach the station in time.")
                 }
@@ -452,21 +474,15 @@ struct NextPATCOTrainWidgetEntryView: View {
     }
 
     private func departureTimeText(for departure: WidgetDepartureRow) -> String {
-        PATCOClock.formattedTime(departure.departureDate, format: "h:mm a", timeZone: entry.timeZone)
-            + PATCOClock.timeZoneSuffix(departure.departureDate, relativeTo: departure.arrivalDate)
+        PATCOClock.timeText(departure.departureDate, relativeTo: departure.arrivalDate)
     }
 
     private func arrivalTimeText(for departure: WidgetDepartureRow) -> String {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = entry.timeZone
-
-        if calendar.isDate(departure.arrivalDate, inSameDayAs: departure.departureDate) {
-            return PATCOClock.formattedTime(departure.arrivalDate, format: "h:mm a", timeZone: entry.timeZone)
-                + PATCOClock.timeZoneSuffix(departure.arrivalDate, relativeTo: departure.departureDate)
-        }
-
-        return PATCOClock.formattedTime(departure.arrivalDate, format: "EEE h:mm a", timeZone: entry.timeZone)
-            + PATCOClock.timeZoneSuffix(departure.arrivalDate, relativeTo: departure.departureDate)
+        let time = PATCOClock.timeText(departure.arrivalDate, relativeTo: departure.departureDate)
+        let calendar = PATCOClock.calendar
+        guard !calendar.isDate(departure.arrivalDate, inSameDayAs: departure.departureDate) else { return time }
+        let weekday = PATCOClock.formattedTime(departure.arrivalDate, format: "EEE", timeZone: calendar.timeZone)
+        return "\(weekday) \(time)"
     }
 
 }
@@ -483,6 +499,7 @@ private extension WidgetCatchStatus {
 
 private struct WidgetRouteControls: View {
     let originId: Station.ID?
+    let refreshing: Bool
     let mode: SharedReachabilityModeStore.Mode?
     let routeRevision: Int?
     let refreshDate: Date
@@ -512,12 +529,12 @@ private struct WidgetRouteControls: View {
                     : mode == .driving ? "Driving estimate. Switch to walking" : "Walking estimate. Switch to driving")
             }
             Toggle(isOn: false, intent: RefreshPATCOWidgetIntent()) {
-                Image(systemName: "arrow.clockwise")
+                Image(systemName: refreshing ? "hourglass" : "arrow.clockwise")
             }
             .toggleStyle(WidgetActionStyle(workingLabel: "Refreshing"))
             .accessibilityLabel(WidgetReachabilitySettings.isEnabled ? mode.map { "Refresh departures and \($0 == .driving ? "drive" : "walk") time to station" } ?? "Refresh departures and time to station" : "Refresh departures")
         }
-        // Only the tapped control changes optimistically. Each new timeline resets all three.
+        // Reset the tapped control's immediate feedback on the next timeline.
         .id(refreshDate)
         .buttonStyle(WidgetControlStyle(size: size))
         .animation(nil, value: mode)
@@ -530,6 +547,7 @@ private struct WidgetRouteControls: View {
 private struct WidgetActionStyle: ToggleStyle {
     let workingLabel: String
     var progressFont: Font? = nil
+    var refreshSize: CGFloat? = nil
 
     func makeBody(configuration: Configuration) -> some View {
         Button {
@@ -543,6 +561,23 @@ private struct WidgetActionStyle: ToggleStyle {
                             .fontWeight(.regular)
                             .foregroundStyle(.white)
                             .frame(maxWidth: .infinity)
+                            .overlay(alignment: .topTrailing) {
+                                // WidgetKit updates only the tapped toggle. Paint the
+                                // header indicator from that same optimistic state.
+                                if let refreshSize {
+                                    GeometryReader { proxy in
+                                        Image(systemName: "hourglass")
+                                            .font(.caption.bold())
+                                            .foregroundStyle(Color.patcoWine)
+                                            .frame(width: refreshSize, height: refreshSize)
+                                            .background(HomeWidgetPalette.control, in: Circle().inset(by: 1.5))
+                                            .frame(maxWidth: .infinity, alignment: .trailing)
+                                            .offset(y: -proxy.frame(in: .named("trainWidgetContent")).minY)
+                                    }
+                                    .allowsHitTesting(false)
+                                    .accessibilityHidden(true)
+                                }
+                            }
                     } else {
                         Image(systemName: "hourglass")
                             .font(.caption.weight(.bold))

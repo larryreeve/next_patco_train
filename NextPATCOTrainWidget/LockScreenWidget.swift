@@ -308,7 +308,7 @@ private struct PATCOLockScreenView: View {
 
     var body: some View {
         VStack(alignment: .center, spacing: 2) {
-            Text(entry.destinationName.isEmpty ? "PATCO" : "\(shortName(entry.originName)) → \(shortName(entry.destinationName))\(dayContextText.map { " · \($0)" } ?? "")")
+            Text(entry.destinationName.isEmpty ? "PATCO" : "\(shortName(entry.originName)) → \(shortName(entry.destinationName))")
                 .font(.caption.weight(.semibold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
@@ -327,14 +327,20 @@ private struct PATCOLockScreenView: View {
             }
 
             if !entry.departureDates.isEmpty {
-                departureTimesText
-                    .font(.subheadline.monospacedDigit().weight(.bold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.72)
-                    .accessibilityLabel(
+                let times = departureTimesText
+                ViewThatFits(in: .horizontal) {
+                    times.font(.subheadline.monospacedDigit().bold()).fixedSize()
+                    // Keep the weekday and both AM/PM groups when the row crosses midnight.
+                    times.font(.caption.monospacedDigit().bold())
+                        .allowsTightening(true)
+                        .minimumScaleFactor(0.75)
+                }
+                .lineLimit(1)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(
                         "Scheduled departures: " + entry.departureDates
                             .map { date in
-                                PATCOClock.timeText(date)
+                                PATCOClock.accessibleTimeText(date, now: entry.date)
                                     + (visibleCatchStatuses[date].map { ", \($0.accessibilityDescription)" } ?? "")
                             }
                             .joined(separator: ", ")
@@ -353,38 +359,42 @@ private struct PATCOLockScreenView: View {
     }
 
     private func shortName(_ name: String) -> String {
-        name == "15/16th and Locust" ? "15/16th" : name
+        name.replacingOccurrences(of: " and Locust", with: "")
+            .replacingOccurrences(of: " and ", with: " & ")
     }
 
     private var departureTimesText: Text {
         let hourFormat = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current) ?? "h a"
-        let format = hourFormat.contains("a") ? "h:mm" : "HH:mm"
+        let twelveHour = hourFormat.contains("a")
+        let calendar = PATCOClock.calendar
+        let dates = entry.departureDates
         var text = Text("")
-        for (index, date) in entry.departureDates.enumerated() {
-            if index > 0 { text = Text("\(text) · ") }
+        for (index, date) in dates.enumerated() {
+            let previous = index == 0 ? entry.date : dates[index - 1]
+            let newDay = !calendar.isDate(date, inSameDayAs: previous)
+            if index > 0 { text = Text("\(text)\u{2009}·\u{2009}") }
+            if newDay {
+                let weekday = PATCOClock.formattedTime(date, format: "EEE", timeZone: calendar.timeZone)
+                text = Text("\(text)\(Text(weekday).font(.caption2.bold()))\u{2009}")
+            }
+            let format = twelveHour ? "h:mm" : "HH:mm"
             var time = AttributedString(PATCOClock.formattedTime(date, format: format,
-                timeZone: PATCOClock.calendar.timeZone) + PATCOClock.timeZoneSuffix(date))
+                timeZone: calendar.timeZone) + PATCOClock.timeZoneSuffix(date))
             time.foregroundColor = renderingMode == .fullColor
                 ? visibleCatchStatuses[date]?.color ?? .primary
                 : .primary
             text = Text("\(text)\(Text(time))")
+            // Label each uninterrupted AM/PM group once.
+            let next = dates.dropFirst(index + 1).first
+            if twelveHour, next.map({
+                !calendar.isDate(date, inSameDayAs: $0)
+                    || calendar.component(.hour, from: date) / 12 != calendar.component(.hour, from: $0) / 12
+            }) ?? true {
+                let period = PATCOClock.formattedTime(date, format: "a", timeZone: calendar.timeZone)
+                text = Text("\(text)\(Text(period).font(.caption2.bold()))")
+            }
         }
         return text
-    }
-
-    private var dayContextText: String? {
-        let calendar = PATCOClock.calendar
-        let nextDayDates = entry.departureDates.filter { !calendar.isDate($0, inSameDayAs: entry.date) }
-        guard !nextDayDates.isEmpty else { return nil }
-
-        let tomorrow = calendar.date(byAdding: .day, value: 1, to: entry.date)
-        let dayName = tomorrow.map { calendar.isDate(nextDayDates[0], inSameDayAs: $0) } == true
-            ? "tomorrow"
-            : nextDayDates[0].formatted(Date.FormatStyle(timeZone: PATCOClock.calendar.timeZone).weekday(.wide))
-        if nextDayDates.count == entry.departureDates.count {
-            return "\(dayName.capitalized) · scheduled"
-        }
-        return "Later trains \(dayName)"
     }
 }
 

@@ -56,7 +56,9 @@ struct HomeReachabilityCheck {
         let localEstimate = TravelTimeEstimate(originId: origin.id, sourceLocation: locationSnapshot.location,
             minutes: 10, fetchedAt: now.addingTimeInterval(-10))
         let publishing = duringPublication(estimate: localEstimate)
-        XCTAssertTrue(publishing.reachabilityGuidance(at: now)?.title.hasPrefix("At ") == true)
+        let arrivalText = PATCOClock.timeText(now.addingTimeInterval(10 * 60))
+        XCTAssertEqual(publishing.reachabilityGuidance(at: now)?.title,
+                       "Leave now · Arrive at \(origin.name) at \(arrivalText)")
         XCTAssertNotNil(publishing.listCatchStatus(for: departures[1], at: now))
         XCTAssertEqual(publishing.guidanceTrip(at: now)?.guidance?.estimateFetchedAt, localEstimate.fetchedAt)
         XCTAssertEqual(duringPublication(estimate: nil).reachabilityGuidance(at: now)?.title, "Updating drive time…")
@@ -79,8 +81,8 @@ struct HomeReachabilityCheck {
             let earlyMorning = presentation(displayedDepartures: [later])
             XCTAssertNotNil(earlyMorning.currentReachabilityMode(at: now))
             let title = earlyMorning.reachabilityGuidance(at: now)?.title
-            XCTAssertTrue(title?.hasPrefix("At \(origin.name) at ") == true)
-            XCTAssertTrue(title?.hasSuffix(" if you leave now") == true)
+            XCTAssertTrue(title?.hasPrefix("Leave now · Arrive at \(origin.name) at ") == true)
+            XCTAssertTrue(title?.hasSuffix(arrivalText) == true)
             XCTAssertNotNil(earlyMorning.listCatchStatus(for: later, at: now)?.leaveByText)
             XCTAssertNil(presentation(today: false, displayedDepartures: [later]).listCatchStatus(for: later, at: now))
             XCTAssertNil(presentation(allowed: false, displayedDepartures: [later]).listCatchStatus(for: later, at: now))
@@ -95,7 +97,7 @@ struct HomeReachabilityCheck {
                        "Time to station unavailable")
         XCTAssertNil(current.reachabilityUnavailableMessage(at: now))
         XCTAssertNil(presentation(today: false).reachabilityUnavailableMessage(at: now))
-        XCTAssertEqual(presentation(allowed: false).reachabilityUnavailableMessage(at: now), "Time to station unavailable")
+        XCTAssertEqual(presentation(allowed: false).reachabilityUnavailableMessage(at: now), "Location is off")
         func withoutGuidance(location: CLLocation?) -> HomeReachabilityPresentation {
             .init(isViewingToday: true, departures: departures, sharedTrip: presentation(age: 181).sharedTrip,
                   authorizationStatus: .authorizedAlways, reachabilityLocation: location,

@@ -19,13 +19,16 @@ struct EarlierDeparturesCheck {
         let app = try SourceInspection.home()
         let rows = app.components(separatedBy: "private func departureRows(at now: Date,")[1]
             .components(separatedBy: "private var laterDeparturesDivider")[0]
-        XCTAssertTrue(rows.contains("let departures = presentation.visibleDepartures(at: now)"))
-        XCTAssertTrue(rows.contains("decision?.listCatchStatus(for: $0, at: now)"))
         XCTAssertTrue(rows.contains("ForEach(Array(departures.enumerated()), id: \\.element.id)"),
                       "Rows must keep departure identity when reachability or the schedule updates")
         let list = app.components(separatedBy: "struct HomeDeparturesSection: View")[1]
             .components(separatedBy: "private func departureRows")[0]
-        XCTAssertTrue(list.contains("departuresHeader(at: now)") && list.contains("departureRows(at: now, schedule: specialScheduleSnapshot)"))
+        XCTAssertTrue(list.contains("let departures = model.reachability.visibleDepartures(at: now)"))
+        XCTAssertTrue(list.contains("decision?.listCatchStatus(for: $0, at: now)"))
+        XCTAssertTrue(list.contains("departuresHeader(at: now)") &&
+                      list.contains("departureRows(at: now, departures: departures, statuses: statuses"))
+        XCTAssertFalse(rows.contains("Recently scheduled"), "Keep recent trains in the same card as upcoming trains")
+        XCTAssertTrue(rows.contains("DepartureRow(") && rows.contains("showsTimingGuidance || departure.departureDate < now"))
         let mode = app.components(separatedBy: "func currentReachabilityMode(at now: Date)")[1]
             .components(separatedBy: "private var sheetContent")[0]
         XCTAssertTrue(mode.contains("let departures = visibleDepartures(at: now)"))

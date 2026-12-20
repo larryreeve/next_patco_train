@@ -32,7 +32,8 @@ extension Color {
     #endif
     static let patcoDepartureAccent = patcoAccent
     static let patcoWine = Color(red: 120/255, green: 14/255, blue: 41/255)
-    static let patcoHeader = Color(red: 103/255, green: 17/255, blue: 39/255)
+    static let patcoLiveActivityBackground = Color(red: 103/255, green: 17/255, blue: 39/255)
+    static let patcoHeader = Color(red: 132/255, green: 32/255, blue: 64/255)
     static let patcoCharcoal = Color(red: 0.08, green: 0.10, blue: 0.12)
     static let patcoGold = Color(red: 1, green: 192/255, blue: 67/255)
     static let patcoCream = Color(red: 239/255, green: 232/255, blue: 218/255)
@@ -44,8 +45,7 @@ struct PATCOHomeBackground: View {
     var body: some View {
         LinearGradient(stops: [
             .init(color: .patcoHeader, location: 0.14),
-            .init(color: Color(red: 80/255, green: 24/255, blue: 39/255), location: 0.37),
-            .init(color: Color(red: 40/255, green: 30/255, blue: 40/255), location: 0.83)
+            .init(color: Color(red: 112/255, green: 32/255, blue: 56/255), location: 1)
         ], startPoint: .top, endPoint: .bottom)
             .ignoresSafeArea()
     }

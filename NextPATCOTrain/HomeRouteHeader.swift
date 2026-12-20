@@ -4,6 +4,7 @@ import UIKit
 /// Route editing is presentation-only; the parent commits route changes.
 struct HomeRouteHeader<LocationControl: View>: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private enum StationSelection: String {
         case from, to
     }
@@ -19,81 +20,66 @@ struct HomeRouteHeader<LocationControl: View>: View {
     let selectRoute: (_ originId: Station.ID?, _ destinationId: Station.ID?, _ destinationOnly: Bool) -> Void
     @ViewBuilder var locationControl: () -> LocationControl
 
+    private func toggleRoute() {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { isRouteExpanded.toggle() }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-            Button {
-                withAnimation(.snappy) {
-                    isRouteExpanded.toggle()
-                }
-            } label: {
-              HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(routeSummary)
-                        .font(.title3.weight(.bold))
-                        .foregroundStyle(Color.patcoCharcoal)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                    if let routeDetailSummary {
-                        Text(routeDetailSummary)
-                            .patcoMenuDescription()
-                            .lineLimit(dynamicTypeSize >= .xxLarge ? 2 : 1)
-                            .minimumScaleFactor(0.75)
+            let headerLayout = dynamicTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                : AnyLayout(HStackLayout(spacing: 0))
+            headerLayout {
+                Button(action: toggleRoute) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if savedRouteStore.needsRouteSelection {
+                            Label("Example route · Choose your stations", systemImage: "info.circle.fill")
+                                .font(.subheadline.bold())
+                                .foregroundStyle(Color.patcoWine)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        ViewThatFits(in: .horizontal) {
+                            if !dynamicTypeSize.isAccessibilitySize {
+                                Text(routeSummary).font(.title3.bold()).fixedSize()
+                                Text(routeSummary).font(.headline).fixedSize()
+                            }
+                            Text(routeSummary).font(.headline)
+                        }
+                            .foregroundStyle(Color.patcoCharcoal)
                             .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                        if let routeDetailSummary, !dynamicTypeSize.isAccessibilitySize {
+                            Text(routeDetailSummary)
+                                .patcoMenuDescription()
+                                .lineLimit(dynamicTypeSize >= .xxLarge ? 2 : 1)
+                                .minimumScaleFactor(0.75)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
-                Image(systemName: isRouteExpanded ? "chevron.up" : "chevron.down")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(Color.patcoWine)
-                    .accessibilityHidden(true)
-              }
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .contentShape(Rectangle())
+                .accessibilityLabel(routeSummary)
+                .accessibilityIdentifier("home.route.summary")
+                .accessibilityValue(routeAccessibilityValue)
+                .accessibilityHint(isRouteExpanded ? "Hide route controls" : "Change route")
+
+                routeActions
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(routeSummary)
-            .accessibilityIdentifier("home.route.summary")
-            .accessibilityValue(isRouteExpanded ? "Expanded" : "Collapsed")
-            .accessibilityHint(isRouteExpanded ? "Hide route controls" : "Change route")
 
-            }
-
-            let controlsLayout = dynamicTypeSize.isAccessibilitySize
-                ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 8))
-                : AnyLayout(HStackLayout(alignment: .center, spacing: 4))
-            controlsLayout {
-                if SavedRoutesFeature.isAvailable && savedRouteStore.shortcutsEnabled {
-                    SavedRouteShortcuts(store: savedRouteStore, stations: stations,
-                                        originId: originId, destinationId: destinationId) { route in
-                        selectRoute(route.originId, route.destinationId, false)
-                    }
-                } else {
-                    Spacer(minLength: 0)
+            if SavedRoutesFeature.isAvailable && savedRouteStore.shortcutsEnabled {
+                SavedRouteShortcuts(store: savedRouteStore, stations: stations,
+                                    originId: originId, destinationId: destinationId, showRouteAction: isRouteExpanded) { route in
+                    selectRoute(route.originId, route.destinationId, false)
                 }
-
-                HStack(spacing: 4) {
-                Button {
-                    reverseRoute()
-                } label: {
-                    Image(systemName: "arrow.left.arrow.right")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(Color.patcoWine)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(originId == nil || destinationId == nil || originId == destinationId)
-                .accessibilityLabel("Reverse route")
-                .help("Reverse route")
-
-                }
-                .fixedSize(horizontal: true, vertical: false)
             }
 
             if isRouteExpanded {
                 VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 10) {
+                    let layout = dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
+                    layout {
                         stationPicker(title: "From", selection: originId, field: .from)
                         stationPicker(title: "To", selection: destinationId, field: .to)
                     }
@@ -113,7 +99,47 @@ struct HomeRouteHeader<LocationControl: View>: View {
         .background(Color.patcoCream, in: RoundedRectangle(cornerRadius: 8))
     }
 
+    private var routeActions: some View {
+        HStack(spacing: 0) {
+            if dynamicTypeSize.isAccessibilitySize {
+                if let routeDetailSummary {
+                    Text(routeDetailSummary)
+                        .patcoMenuDescription()
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 4)
+            }
+            Button {
+                reverseRoute()
+            } label: {
+                Image(systemName: "arrow.left.arrow.right")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(Color.patcoWine)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(originId == nil || destinationId == nil || originId == destinationId)
+            .accessibilityLabel("Reverse route")
+            .help("Reverse route")
 
+            Button(action: toggleRoute) {
+                Image(systemName: isRouteExpanded ? "chevron.up" : "chevron.down")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Color.patcoWine)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityHidden(true)
+        }
+    }
+
+
+
+    private var routeAccessibilityValue: String {
+        let state = isRouteExpanded ? "Expanded" : "Collapsed"
+        return savedRouteStore.needsRouteSelection ? "Example route. Choose your stations. \(state)" : state
+    }
 
     private func stationPicker(title: String, selection: Station.ID?, field: StationSelection) -> some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -123,15 +149,15 @@ struct HomeRouteHeader<LocationControl: View>: View {
             HStack(spacing: 6) {
                 Text(stations.first(where: { $0.id == selection })?.name ?? "Select station")
                     .font(.callout.weight(.semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.68)
-                    .truncationMode(.tail)
-
-                Spacer(minLength: 4)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                    .minimumScaleFactor(dynamicTypeSize.isAccessibilitySize ? 1 : 0.65)
+                    .allowsTightening(true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(Color.patcoWine)
+                    .fixedSize()
             }
             .foregroundStyle(Color.patcoCharcoal)
             .padding(.horizontal, 11)
