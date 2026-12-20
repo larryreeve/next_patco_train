@@ -202,9 +202,9 @@ struct HomeReachabilityPresentation {
         case .denied, .restricted:
             return "Open Settings"
         case .notDetermined:
-            return "Estimate when to leave"
+            return "Enable leave-by times"
         default:
-            return "Refresh Location"
+            return "Refresh location"
         }
     }
 

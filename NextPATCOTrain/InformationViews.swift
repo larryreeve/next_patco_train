@@ -352,7 +352,8 @@ struct AboutView: View {
                         DisclosureGroup(isExpanded: $isAboutExpanded) {
                             VStack(alignment: .leading, spacing: 6) {
                                 Text("Next PATCO Train").font(.headline)
-                                Text(versionText).patcoMenuDescription().monospacedDigit()
+                                Text(versionText).font(.footnote).monospacedDigit()
+                                    .foregroundStyle(Color.patcoCharcoal.opacity(0.74))
                                 Text("This unofficial schedule app is not affiliated with or endorsed by PATCO or the Delaware River Port Authority.")
                                     .font(.callout)
                                 Text("Train times come from published PATCO schedules, not live arrivals.")
@@ -469,12 +470,12 @@ struct AboutView: View {
                             PATCOSectionRule()
                             DisclosureGroup {
                                 Text("A regular timetable check is good for the rest of the day. A check for today’s special schedules is good for 15 minutes. When a check expires, tap the refresh arrow next to that schedule to check again.")
-                                    .font(.callout)
+                                    .font(.subheadline)
                                     .foregroundStyle(Color.patcoSurfaceText.opacity(0.72))
                                     .fixedSize(horizontal: false, vertical: true)
 
                                 Text("Not verified doesn’t necessarily mean the timetable has expired. The validity date shows the last day the regular timetable covers.")
-                                    .font(.callout)
+                                    .font(.subheadline)
                                     .foregroundStyle(Color.patcoSurfaceText.opacity(0.72))
                                     .fixedSize(horizontal: false, vertical: true)
                             } label: {

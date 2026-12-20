@@ -309,8 +309,8 @@ struct TripJourneySummary: View {
                              editStationTime: (() -> Void)? = nil) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: icon)
-                .font(.system(size: 12, weight: .semibold))
-                .frame(width: 22, height: 26)
+                .font(.subheadline.weight(.semibold))
+                .frame(minWidth: 22, minHeight: 26)
                 .foregroundStyle(Color.patcoAccent)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {

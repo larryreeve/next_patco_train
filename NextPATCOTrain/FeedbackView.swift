@@ -119,8 +119,7 @@ struct FeedbackView: View {
             .toolbar {
                 if sent {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") { dismiss() }
-                            .buttonStyle(PATCOToolbarButtonStyle.done)
+                        PATCOCloseButton(label: "Close feedback") { dismiss() }
                     }.patcoFlatToolbar()
                 } else {
                     ToolbarItem(placement: .topBarTrailing) {

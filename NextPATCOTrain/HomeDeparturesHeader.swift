@@ -49,7 +49,7 @@ struct HomeDeparturesHeader: View {
                 .accessibilityIdentifier("departures.atStation")
         } else if showsTravelGuidance, let currentReachabilityMode, let reachabilityGuidance {
             let controls = HStack(spacing: 4) {
-                travelModePicker(selected: currentReachabilityMode).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                travelModePicker(selected: currentReachabilityMode)
                 directionsButton
             }
             let details = Group {
@@ -153,11 +153,13 @@ struct HomeDeparturesHeader: View {
     }
 
     private func travelModePicker(selected: StationTravelMode) -> some View {
-        HStack(spacing: 0) {
+        let stacked = dynamicTypeSize.isAccessibilitySize
+        let layout = stacked ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 0))
+        return layout {
             modeButton("Car", active: selected == .driving, symbol: "car.fill") { selectMode(.driving) }
             modeButton("Walk", active: selected == .walking, symbol: "figure.walk") { selectMode(.walking) }
         }
-        .background(Color.patcoSurfaceText.opacity(0.10), in: Capsule())
+        .background(Color.patcoSurfaceText.opacity(stacked ? 0 : 0.10), in: Capsule())
     }
 
     private func modeButton(_ title: String, active: Bool, symbol: String, action: @escaping () -> Void) -> some View {
@@ -170,7 +172,7 @@ struct HomeDeparturesHeader: View {
                 .padding(.horizontal, 12)
                 .frame(minWidth: 78, minHeight: 44)
                 .foregroundStyle(active ? Color.white : Color.patcoCharcoal)
-                .background(active ? Color.patcoWine : .clear, in: Capsule())
+                .background(active ? Color.patcoWine : Color.patcoSurfaceText.opacity(dynamicTypeSize.isAccessibilitySize ? 0.10 : 0), in: Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(active ? .isSelected : [])

@@ -79,7 +79,13 @@ Release status:
 
 Current marketing version:
 
-- Current TestFlight upload: `1.6.0 (280)` on `version-1.6`, December 19, 2026. The app and widget use the same build number. Preserve the approved 1.5 baseline on `version-1.5` and `v1.5.0`.
+- Current TestFlight upload: `1.6.0 (281)` on `version-1.6`, December 20, 2026. The app and widget use the same build number. Preserve the approved 1.5 baseline on `version-1.5` and `v1.5.0`.
+- Build 281 shows recently scheduled departures as "<1 min ago" or "3 min ago". Active trips distinguish "Scheduled destination arrival" from the next stop and retain "Destination ETA" for estimates.
+- At accessibility text sizes, stack Car and Walk vertically without capping text size. Scale the departure timeline icons and spacing between Safety sections. Use the standard close control after feedback is sent, and secondary typography for version and schedule-check details.
+- Build 281 was uploaded without tests. Apple acknowledged processing; internal tester availability was not confirmed. GPS accuracy and Bluetooth confidence requirements are unchanged.
+
+Previous build 280 validation:
+
 - Build 280: keep departure and arrival columns aligned as countdowns change, let long route titles adapt to available width, and allow wrapping at accessibility sizes. Use consistent refresh indicators, map controls and secondary actions. Confirm successful route and reminder saves with haptic feedback.
 - December 19 validation: the unsigned Release app and widget built successfully. The initial run passed 503 of 505 executions, with two failures and no skips. All 346 regression tests (including live PATCO schedules and Bluetooth survey replay), 6 release-tooling tests and 5 simulated deployment tests passed. The iPhone 16e (iOS 18.5) and iPhone 18 Pro (iOS 27.0) each passed 73 of 74 UI tests.
 - Both failures were the same accessibility XXXL pre-trip summary assertion. Independent reruns reproduced subpixel differences under 0.00004 points. After adding a 0.001-point tolerance to the UI test only, the affected test passed on both simulators. Screenshot review confirmed no visible overlap between departure and arrival rows. All 505 checks have passing results across the full run and targeted reruns; the entire suite was not repeated. No GPS accuracy or Bluetooth confidence changes.
@@ -119,7 +125,7 @@ Widget display name:
 
 ## Version 1.5 Rider Experience
 
-- Tabs: Departures, Trip Planning, Information and Safety. Trip Planning includes arrive-by, depart-after, round-trip and late-night options without changing the main route just by browsing.
+- Tabs: Departures, Trip Planning, Information and Safety. Trip Planning shows a brief description under each option: Depart after, Arrive by, Plan a round trip and Late-night trains. Browsing does not change the main route.
 - Keep upcoming departures visible even if unreachable. Do not collapse earlier trains. Show the station arrival estimate beside Car/Walk when it fits, otherwise use the full width below. Distinguish confirmed station presence from unavailable guidance. Preserve valid estimates during refresh without extending their confidence window.
 - Separate the next stop from the destination arrival in the active trip summary. Use "On time" for matching arrival times. The expanded route map can display estimated speed; remove stale readings.
 - Safety puts emergency and transit police calls first. Under "What to tell dispatch", show estimated or timestamped last-known location, with direction and next stop on separate indented bullets when available. Do not display coordinates or infer a current position from stale evidence. Fall back to asking for the station or next stop. Include Look Up Speak Up, station and onboard guidance, expandable safety photos and the offline safety brochure.
@@ -620,7 +626,7 @@ Location permission:
 
 - Request when-in-use location permission.
 - Before the first system permission prompt, show a one-time explanation that location enables reachability and at-station detection. `Not Now` dismisses it without repeated startup prompting.
-- When permission is unavailable, show `Reachability unavailable - enable Location Services` with an appropriate `Enable Location`, `Open Settings`, or `Refresh Location` action.
+- On Departures, offer `Enable leave-by times` before requesting permission, `Open Settings` for denied or restricted access, or `Refresh location` when authorized but unable to obtain a usable fix.
 - Include the same contextual location action in the Information sheet's Reachability section when permission is not available.
 - Desired accuracy should be close enough for transit use, around nearest-ten-meters where practical.
 - On cold launch and each return to the foreground, start authorized location updates and explicitly request a location immediately, independently of schedule downloads. Manual refresh must also request location before awaiting schedule networking. Preserve the first-use permission explanation and do not request location when access is denied or restricted.
@@ -654,7 +660,7 @@ Station orientation:
 - Entering or leaving a station is an immediate location boundary event: update the current-station panel, stabilized reachability location, route, and departures in one nonanimated UI transaction rather than waiting for the normal movement or debounce threshold.
 - Precise current-station detection requires a fix no older than 15 seconds, positive accuracy no worse than 50 meters, position plus accuracy within the 150-meter boundary, and an unambiguous station. It does not require stopping and must not be confused with destination arrival. Invalid or stale fixes cannot confirm a station. Accepted intermediate stations can become temporary origins while retaining the destination and saved route; restoring the saved departure route must not erase journey progress.
 - App catch and leave-by guidance requires an authorized location no older than two minutes with positive accuracy no worse than 150 meters. Reject future-dated fixes. Reevaluate freshness as the departure list refreshes, rather than relying on a remembered station ID. When guidance is unavailable, keep scheduled departures and show `Reachability unavailable - refresh your location` (or the permission-specific action).
-- Preserve a still-valid reachability fix when a poorer update arrives, and renew its timestamp from newer stationary fixes without forcing travel-time recalculation. Request foreground location every 30 seconds. The main Refresh requests location before schedule networking; do not show a redundant Refresh Location button for authorized users. Keep Enable Location/Open Settings actions when permissions require them.
+- Preserve a still-valid reachability fix when a poorer update arrives, and renew its timestamp from newer stationary fixes without forcing travel-time recalculation. Request foreground location every 30 seconds. The main Refresh requests location before schedule networking. Hide the location action during refresh and avoid a redundant button when guidance is available.
 - Temporary station routes are shared with the widget, expire after 12 hours, and are cleared when the rider leaves the temporary origin or manually saves another route.
 
 ## Route Defaults

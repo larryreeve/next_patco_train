@@ -291,7 +291,8 @@ struct HomeScreenContent: View {
                             schedulePickerMode = .trainsAfter
                             model.isShowingScheduleDatePicker = true
                         } label: {
-                            planningToolLabel("Depart after", icon: "clock.arrow.circlepath")
+                            PATCOMenuRow(title: "Depart after", icon: "clock.arrow.circlepath",
+                                         subtitle: "Find trains after a time you choose.")
                         }
                         .accessibilityIdentifier("planning.trainsAfter")
 
@@ -300,21 +301,24 @@ struct HomeScreenContent: View {
                             schedulePickerMode = .arriveBy
                             model.isShowingScheduleDatePicker = true
                         } label: {
-                            planningToolLabel("Arrive by", icon: "calendar.badge.clock")
+                            PATCOMenuRow(title: "Arrive by", icon: "calendar.badge.clock",
+                                         subtitle: "Find the latest train that arrives on time.")
                         }
                         .accessibilityIdentifier("planning.arriveBy")
 
                         Button {
                             showsRoundTrip = true
                         } label: {
-                            planningToolLabel("Plan a round trip", icon: "arrow.triangle.2.circlepath")
+                            PATCOMenuRow(title: "Plan a round trip", icon: "arrow.triangle.2.circlepath",
+                                         subtitle: "Choose your outbound and return trains.")
                         }
                         .accessibilityIdentifier("planning.roundTrip")
 
                         Button {
                             showsLastTrain = true
                         } label: {
-                            planningToolLabel("Late-night trains", icon: "moon.stars")
+                            PATCOMenuRow(title: "Late-night trains", icon: "moon.stars",
+                                         subtitle: "Check the last trains, including after midnight.")
                         }
                         .accessibilityIdentifier("home.lastTrain")
                     }
@@ -329,11 +333,6 @@ struct HomeScreenContent: View {
         }
         .environment(\.colorScheme, .light)
     }
-
-    private func planningToolLabel(_ title: String, icon: String) -> some View {
-        PATCOMenuRow(title: title, icon: icon)
-    }
-
 
     private var information: some View {
         AboutView(
@@ -952,6 +951,7 @@ private struct PATCOInsetPanel: ViewModifier {
 }
 
 private struct PATCOSafetyView: View {
+    @ScaledMetric(relativeTo: .body) private var sectionSpacing: CGFloat = 16
     @Bindable var model: HomeScreenModel
     let isOffline: Bool
     @Environment(\.openURL) private var openURL
@@ -972,8 +972,8 @@ private struct PATCOSafetyView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: min(sectionSpacing, 24)) {
+                    VStack(alignment: .leading, spacing: min(sectionSpacing / 2, 12)) {
                         safetyHeader("Get help now")
                         VStack(spacing: 0) {
                             Button { call("911", display: "911") } label: {
@@ -1061,7 +1061,7 @@ private struct PATCOSafetyView: View {
     }
 
     private var dispatchGuidance: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: min(sectionSpacing / 2, 12)) {
             safetyHeader("What to tell dispatch")
             VStack(alignment: .leading, spacing: 4) {
                 Text("Call first. Share what you know.").fontWeight(.semibold)
@@ -1203,7 +1203,7 @@ private struct PATCOSafetyView: View {
     }
 
     private var safetyInformation: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: min(sectionSpacing / 2, 12)) {
             safetyHeader("Safety on PATCO")
             VStack(alignment: .leading, spacing: 0) {
                 safetyTopic("On the train", icon: "tram.fill") {
@@ -1597,7 +1597,7 @@ private struct HomeTripShortcut: View {
                                 let end = estimate ?? session.arrival
                                 let arrival = PATCOClock.calendar.isDate(end, inSameDayAs: upcoming ? session.departure : now)
                                     ? PATCOClock.timeText(end) : PATCOClock.accessibleTimeText(end, now: now)
-                                Text(estimate == nil ? "Scheduled arrival: \(arrival)" : "Destination ETA: \(arrival)")
+                                Text(estimate == nil ? "Scheduled destination arrival: \(arrival)" : "Destination ETA: \(arrival)")
                                     .font(.subheadline)
                             }
                             .multilineTextAlignment(.leading)

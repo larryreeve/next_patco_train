@@ -315,7 +315,7 @@ struct DepartureRow: View {
 
     private var minutesUntilText: String {
         if let elapsed = scheduledMinutesAgo {
-            return elapsed == 0 ? "Sched. <1m ago" : "Sched. \(elapsed)m ago"
+            return elapsed == 0 ? "<1 min ago" : "\(elapsed) min ago"
         }
         let interval = departure.departureDate.timeIntervalSince(now)
         let minutes = Int(ceil(interval / 60))
