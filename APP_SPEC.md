@@ -79,7 +79,7 @@ Release status:
 
 Current marketing version:
 
-- `1.6.0 (281)` on the approved release branch `version-1.6`.
+- Development starts at `1.7.0 (282)` on `version-1.7` for the app and widget. This is not an uploaded build. Preserve the approved 1.6 baseline on `version-1.6` and `v1.6.0`.
 
 Version 1.6 release:
 
