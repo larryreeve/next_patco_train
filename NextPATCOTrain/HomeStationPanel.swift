@@ -16,18 +16,17 @@ struct HomeStationPanel: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
                 Image(systemName: "mappin.and.ellipse")
-                    .font(.subheadline.weight(.bold))
+                    .font(.callout.weight(.semibold))
                     .foregroundStyle(Color.patcoGold)
                     .frame(width: 32, height: 32)
                     .background(Color.black.opacity(0.18), in: Circle())
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(isEstimated ? "Estimated station departures" : (isUsingTemporaryStationRoute ? "Station departures" : "Current station"))
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.58))
+                        .patcoMenuDescription(color: .white.opacity(0.86))
 
                     Text(station.name)
-                        .font(.subheadline.weight(.bold))
+                        .font(.headline)
                         .foregroundStyle(.white)
                         .lineLimit(1)
                 }
@@ -38,7 +37,7 @@ struct HomeStationPanel: View {
                     refresh()
                 } label: {
                     Image(systemName: "location.fill")
-                        .font(.caption.weight(.bold))
+                        .font(.callout.weight(.semibold))
                         .frame(width: 28, height: 28)
                 }
                 .buttonStyle(.bordered)
@@ -51,7 +50,7 @@ struct HomeStationPanel: View {
                     restoreSavedRoute()
                 } label: {
                     Label("Return to \(savedStartingStationName) departures", systemImage: "arrow.uturn.backward")
-                        .font(.subheadline.weight(.bold))
+                        .font(.callout.weight(.semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
                         .minimumScaleFactor(0.65)
@@ -71,7 +70,7 @@ struct HomeStationPanel: View {
                     showStationDepartures(nil)
                 } label: {
                     Label("Show departures from \(station.name)", systemImage: "tram.fill")
-                        .font(.subheadline.weight(.bold))
+                        .font(.callout.weight(.semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
                         .minimumScaleFactor(0.78)
@@ -91,7 +90,7 @@ struct HomeStationPanel: View {
                     showStationDepartures(originId)
                 } label: {
                     Label("Show departures to \(originStation.name)", systemImage: "arrow.left.arrow.right")
-                        .font(.subheadline.weight(.bold))
+                        .font(.callout.weight(.semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
                         .minimumScaleFactor(0.78)

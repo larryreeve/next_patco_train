@@ -7,29 +7,29 @@ struct TripStopTimeline<DestinationAction: View>: View {
     let onOpenStationInformation: (StationInformationDestination) -> Void
     @ViewBuilder var destinationAction: () -> DestinationAction
 
+    @State private var initialStationID: Station.ID?
+    @State private var showsEarlierStops = false
+
     var body: some View {
         LiveTimeline(interval: 30) { now in
             VStack(alignment: .leading, spacing: 12) {
                 stopsHeading(at: now)
 
                 Text("Scheduled times are for the train you selected.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .patcoMenuDescription()
                     .fixedSize(horizontal: false, vertical: true)
-
-                if let status = presentation.stationListLocationStatus(at: now) {
-                    Label(status, systemImage: "location.slash")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("trip.stops.locationStatus")
-                }
 
                 let estimate = presentation.destinationEstimate(at: now)
                 let passed = presentation.displayedPassedStationIds(at: now)
                 let rows = presentation.timelineStations(on: lineStations)
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(rows) { row in
+                    let start = showsEarlierStops ? 0 : rows.firstIndex { $0.station.id == initialStationID } ?? 0
+                    if start > 0 {
+                        Button("Show earlier stations (\(start))") { showsEarlierStops = true }
+                            .foregroundStyle(Color.patcoWine)
+                            .frame(minHeight: 44)
+                    }
+                    ForEach(rows.dropFirst(start)) { row in
                         let station = row.station
                         let isDestination = station.id == presentation.departure.destination.id
                         let wasPassed = passed.contains(station.id)
@@ -64,6 +64,14 @@ struct TripStopTimeline<DestinationAction: View>: View {
                         }
                     }
                 }
+                .onAppear {
+                    // Pin the opening row once; progress updates must not shift a scrolling list.
+                    guard initialStationID == nil else { return }
+                    let prior = presentation.stops.prefix { $0.id != presentation.nextStop(at: now)?.id }
+                    let observed = prior.last { presentation.detectedStationIds.contains($0.station.id) }
+                    let anchor = presentation.nextStop(at: now) == nil ? nil : observed ?? prior.last
+                    initialStationID = anchor?.station.id ?? rows.first?.station.id
+                }
                 .padding(.vertical, 10)
                 .padding(.horizontal, 18)
                 .background(Color.patcoRow, in: RoundedRectangle(cornerRadius: 8))
@@ -71,31 +79,9 @@ struct TripStopTimeline<DestinationAction: View>: View {
         }
     }
     private func stopsHeading(at now: Date) -> some View {
-        let count = Text(presentation.stopCountTitle(at: now))
+        Text(presentation.nextStop(at: now) == nil ? presentation.stopCountTitle(at: now) : "Stops")
             .font(.headline.bold())
             .foregroundStyle(Color.patcoSurfaceText)
-        return Group {
-            if let stop = presentation.nextStop(at: now),
-               let label = presentation.nextStopSummaryLabel(at: now) {
-                let alreadyShowsEstimate = presentation.stationListLocationStatus(at: now)
-                    == "Location unavailable · Progress estimated"
-                let shortLabel = label == "Next stop" || alreadyShowsEstimate ? "Next" : "Expected next"
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    count
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .layoutPriority(1)
-                    Spacer(minLength: 0)
-                    Text("\(shortLabel): \(stop.station.name)")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(Color.patcoWine)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                }
-            } else {
-                count
-            }
-        }
     }
 }
 
@@ -175,38 +161,34 @@ private struct StopTimelineRow: View {
 
                     if let estimatedArrivalText {
                         Text(estimatedArrivalText)
-                            .font(.caption)
-                            .foregroundStyle(Color.patcoAccent)
+                            .patcoMenuDescription(color: .patcoWine)
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
                     if isInferredPassed && !isSkipped && observedDepartureText == nil {
                         Text("Passed (estimated)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .patcoMenuDescription()
                     }
                     if let observedDepartureText {
                         Text(observedDepartureText)
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(Color.patcoSurfaceText)
+                            .patcoMenuDescription().monospacedDigit()
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
                     if isSkipped {
                         Text("Train does not stop")
-                            .font(.caption.weight(.semibold))
+                            .font(.callout.weight(.semibold))
                             .foregroundStyle(Color.patcoSurfaceText.opacity(0.75))
                             .fixedSize(horizontal: false, vertical: true)
                     } else if let timeText {
                         Text("Scheduled \(isDestination ? "arrival" : "departure") \(timeText)")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(Color.patcoSurfaceText.opacity(0.65))
+                            .patcoMenuDescription().monospacedDigit()
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
                     if isDestination {
                         Text("Destination")
-                            .font(.caption2.weight(.bold))
+                            .font(.footnote.weight(.bold))
                             .fixedSize(horizontal: false, vertical: true)
                             .foregroundStyle(Color.patcoAccent)
                             .padding(.horizontal, 7)
@@ -218,10 +200,7 @@ private struct StopTimelineRow: View {
                 Spacer(minLength: 8)
 
                 if stationURL != nil {
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.patcoSurfaceText.opacity(0.5))
-                        .accessibilityHidden(true)
+                    PATCOMenuIndicator(symbol: "chevron.right")
                 }
             }
             .padding(.bottom, isLast ? 0 : 22)

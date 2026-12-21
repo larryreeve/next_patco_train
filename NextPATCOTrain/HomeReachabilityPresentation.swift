@@ -108,7 +108,7 @@ struct HomeReachabilityPresentation {
             if let minutes = displayDriveMinutes(for: origin, at: now) {
                 let station = origin.name.replacingOccurrences(of: " and ", with: " & ")
                 let time = PATCOClock.timeText(now.addingTimeInterval(Double(minutes) * 60))
-                return ("At \(station) at \(time) if you leave now", nil, "car.fill")
+                return ("Leave now · Arrive at \(station) at \(time)", nil, "car.fill")
             }
             if guidanceTrip(at: now)?.guidance?.hasFreshMapsEstimate(at: now) != true {
                 return (drivingEstimateInFlight ? "Updating drive time…" : "Drive time unavailable", nil, "car.fill")
@@ -128,7 +128,7 @@ struct HomeReachabilityPresentation {
                                                    origin: origin, currentLocation: $0)
         } != nil
         let hasRoute = guidanceTrip(at: now)?.guidance.map { $0.hasFreshMapsEstimate(at: now) } ?? cachedRoute
-        let title = "At \(compactOriginName) at \(arrivalSummary.arrivalTime) if you leave now"
+        let title = "Leave now · Arrive at \(compactOriginName) at \(arrivalSummary.arrivalTime)"
         return (title, hasRoute ? nil : "Straight-line estimate", systemImage)
     }
 
@@ -178,7 +178,23 @@ struct HomeReachabilityPresentation {
     func reachabilityUnavailableMessage(at now: Date) -> String? {
         guard isViewingToday, usableReachabilityLocation(at: now) == nil else { return nil }
 
-        return "Time to station unavailable"
+        switch authorizationStatus {
+        case .denied, .restricted: return "Location is off"
+        case .notDetermined: return "Use location for leave-by times"
+        default: return "Time to station unavailable"
+        }
+    }
+
+    func locationNotice(at now: Date) -> String? {
+        guard let message = reachabilityUnavailableMessage(at: now) else { return nil }
+        switch authorizationStatus {
+        case .denied, .restricted:
+            return "\(message). Leave-by times are unavailable."
+        case .notDetermined:
+            return message
+        default:
+            return "Current location unavailable. Can’t estimate when to leave."
+        }
     }
 
     var reachabilityLocationActionTitle: String {
@@ -186,9 +202,9 @@ struct HomeReachabilityPresentation {
         case .denied, .restricted:
             return "Open Settings"
         case .notDetermined:
-            return "Enable Location"
+            return "Enable leave-by times"
         default:
-            return "Refresh Location"
+            return "Refresh location"
         }
     }
 

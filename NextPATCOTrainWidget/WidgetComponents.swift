@@ -66,11 +66,3 @@ struct ScheduledDepartureCountdownView: View {
         }
     }
 }
-
-extension Color {
-    static let patcoWine = Color(red: 0.42, green: 0.02, blue: 0.11)
-    static let patcoCharcoal = Color(red: 0.08, green: 0.10, blue: 0.12)
-    static let patcoRail = Color(red: 0.15, green: 0.18, blue: 0.21)
-    static let patcoGold = Color(red: 1.0, green: 0.73, blue: 0.22)
-    static let patcoPlum = Color(red: 0.48, green: 0.16, blue: 0.38)
-}

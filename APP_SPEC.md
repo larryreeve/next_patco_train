@@ -79,7 +79,32 @@ Release status:
 
 Current marketing version:
 
-- `1.5.0` on the approved release branch `version-1.5`.
+- `1.6.0 (281)` on the approved release branch `version-1.6`.
+
+Version 1.6 release:
+
+- Apple approved version 1.6 as reported by the app owner. The app and widget release baseline is `1.6.0 (281)`, uploaded December 20, 2026 and tagged `v1.6.0`. Approval does not confirm public App Store availability.
+- Build 281 shows recently scheduled departures as "<1 min ago" or "3 min ago". Active trips distinguish "Scheduled destination arrival" from the next stop and retain "Destination ETA" for estimates.
+- At accessibility text sizes, stack Car and Walk vertically without capping text size. Scale the departure timeline icons and spacing between Safety sections. Use the standard close control after feedback is sent, and secondary typography for version and schedule-check details.
+- Build 281 was uploaded without tests. Apple acknowledged processing; internal tester availability was not confirmed. GPS accuracy and Bluetooth confidence requirements are unchanged.
+
+Previous build 280 validation:
+
+- Build 280: keep departure and arrival columns aligned as countdowns change, let long route titles adapt to available width, and allow wrapping at accessibility sizes. Use consistent refresh indicators, map controls and secondary actions. Confirm successful route and reminder saves with haptic feedback.
+- December 19 validation: the unsigned Release app and widget built successfully. The initial run passed 503 of 505 executions, with two failures and no skips. All 346 regression tests (including live PATCO schedules and Bluetooth survey replay), 6 release-tooling tests and 5 simulated deployment tests passed. The iPhone 16e (iOS 18.5) and iPhone 18 Pro (iOS 27.0) each passed 73 of 74 UI tests.
+- Both failures were the same accessibility XXXL pre-trip summary assertion. Independent reruns reproduced subpixel differences under 0.00004 points. After adding a 0.001-point tolerance to the UI test only, the affected test passed on both simulators. Screenshot review confirmed no visible overlap between departure and arrival rows. All 505 checks have passing results across the full run and targeted reruns; the entire suite was not repeated. No GPS accuracy or Bluetooth confidence changes.
+- Physical-device verification and confirmation of internal TestFlight availability are separate from these results.
+
+
+Earlier build 264 validation:
+
+- Post-upload validation on December 18, 2026: **428 passed, 0 failed, 0 skipped**. This includes 346 Swift regression tests, 71 iPhone simulator UI tests, 6 release tooling tests and 5 simulated deployment tests. The unsigned Release build of the app and widget succeeded.
+- Validation included live PATCO special schedules in both directions, replay of the original Bluetooth surveys and last-train reminder creation and removal. Test and simulator-only changes resolved the previous failures and skips without changing production GPS accuracy or Bluetooth confidence requirements.
+- Physical-device validation remains pending because the test iPhone was offline. Automated results do not confirm live TestFlight group access.
+
+Distribution and version display:
+
+- Use `ruby Tools/deploy.rb VERSION BUILD` for internal TestFlight deployments without running tests. Report upload, processing and group availability separately. Verify the exact build in NextPatcoTrain Internal Testers, assign it if missing, and require active internal testing before reporting success. Never change external testing through this workflow.
 - Show the marketing version from the app bundle in the Information sheet without the internal build number.
 
 Main screen title:
@@ -94,9 +119,17 @@ Widget display name:
 
 - `Next PATCO Train`
 
+## Version 1.6 Rider Experience
+
+- Use shared wine and cream styling, white content rows, consistent section headings and teal reachable-train guidance. Keep the route selector and planning controls readable at larger text sizes. These presentation changes do not relax GPS or Bluetooth confidence requirements.
+- Information starts with About and station information, followed by Official resources, Help (including Siri), Feedback (review before feedback), Travel information and App information.
+- All 14 stations use the same native guide from Information, route maps and departure details. Include an expandable map, address, Apple Maps directions and official station link. Bundle summaries, accessibility features, bike facilities, parking and available connections and nearby places locally. Do not imply live elevator status.
+- For the seven stations with PATCO parking, prioritize rates, payment and limits over lot identifiers. Link to the official lot diagram. For Ashland N1 defer to posted signs. Otherwise state when there is no PATCO parking. Keep official station links, parking maps and PDFs in the in-app browser. Closing returns to the guide.
+- Home Screen: use a cream timetable, align next-day arrival and departure times, emphasize the recommended train and distinguish the leave-by time from the estimate timestamp. Lock Screen: omit inline clock and minus symbols to leave room for three scheduled departures.
+
 ## Version 1.5 Rider Experience
 
-- Tabs: Departures, Trip Planning, Information and Safety. Trip Planning includes arrive-by, depart-after, round-trip and late-night options without changing the main route just by browsing.
+- Tabs: Departures, Trip Planning, Information and Safety. Trip Planning shows a brief description under each option: Depart after, Arrive by, Plan a round trip and Late-night trains. Browsing does not change the main route.
 - Keep upcoming departures visible even if unreachable. Do not collapse earlier trains. Show the station arrival estimate beside Car/Walk when it fits, otherwise use the full width below. Distinguish confirmed station presence from unavailable guidance. Preserve valid estimates during refresh without extending their confidence window.
 - Separate the next stop from the destination arrival in the active trip summary. Use "On time" for matching arrival times. The expanded route map can display estimated speed; remove stale readings.
 - Safety puts emergency and transit police calls first. Under "What to tell dispatch", show estimated or timestamped last-known location, with direction and next stop on separate indented bullets when available. Do not display coordinates or infer a current position from stale evidence. Fall back to asking for the station or next stop. Include Look Up Speak Up, station and onboard guidance, expandable safety photos and the offline safety brochure.
@@ -281,7 +314,7 @@ Reachability status labels:
 
 Use concise badges:
 
-- Green for reachable
+- Teal for reachable
 - Gold/yellow for tight
 - Red/pink for may-miss or too-late states
 
@@ -336,7 +369,7 @@ Include:
 - Scheduled stops section:
   - Title format: `[n] stops` (or `1 stop`)
   - Do not include the starting station
-- Each scheduled stop links to that station's official PATCO information URL from the GTFS feed and opens it in an in-app web view.
+- Each scheduled stop opens its native station guide. The guide uses the GTFS station URL for its official PATCO link.
 - Route map above scheduled stops, expanded by default and not collapsible.
 - Route map title: `Route map`
 - Use a gold circular train marker for the origin, small white circles with wine outlines for intermediate stops, and a wine circular flag marker for the destination. Pad the map framing so endpoint markers are not crowded against its edges.
@@ -597,7 +630,7 @@ Location permission:
 
 - Request when-in-use location permission.
 - Before the first system permission prompt, show a one-time explanation that location enables reachability and at-station detection. `Not Now` dismisses it without repeated startup prompting.
-- When permission is unavailable, show `Reachability unavailable - enable Location Services` with an appropriate `Enable Location`, `Open Settings`, or `Refresh Location` action.
+- On Departures, offer `Enable leave-by times` before requesting permission, `Open Settings` for denied or restricted access, or `Refresh location` when authorized but unable to obtain a usable fix.
 - Include the same contextual location action in the Information sheet's Reachability section when permission is not available.
 - Desired accuracy should be close enough for transit use, around nearest-ten-meters where practical.
 - On cold launch and each return to the foreground, start authorized location updates and explicitly request a location immediately, independently of schedule downloads. Manual refresh must also request location before awaiting schedule networking. Preserve the first-use permission explanation and do not request location when access is denied or restricted.
@@ -631,7 +664,7 @@ Station orientation:
 - Entering or leaving a station is an immediate location boundary event: update the current-station panel, stabilized reachability location, route, and departures in one nonanimated UI transaction rather than waiting for the normal movement or debounce threshold.
 - Precise current-station detection requires a fix no older than 15 seconds, positive accuracy no worse than 50 meters, position plus accuracy within the 150-meter boundary, and an unambiguous station. It does not require stopping and must not be confused with destination arrival. Invalid or stale fixes cannot confirm a station. Accepted intermediate stations can become temporary origins while retaining the destination and saved route; restoring the saved departure route must not erase journey progress.
 - App catch and leave-by guidance requires an authorized location no older than two minutes with positive accuracy no worse than 150 meters. Reject future-dated fixes. Reevaluate freshness as the departure list refreshes, rather than relying on a remembered station ID. When guidance is unavailable, keep scheduled departures and show `Reachability unavailable - refresh your location` (or the permission-specific action).
-- Preserve a still-valid reachability fix when a poorer update arrives, and renew its timestamp from newer stationary fixes without forcing travel-time recalculation. Request foreground location every 30 seconds. The main Refresh requests location before schedule networking; do not show a redundant Refresh Location button for authorized users. Keep Enable Location/Open Settings actions when permissions require them.
+- Preserve a still-valid reachability fix when a poorer update arrives, and renew its timestamp from newer stationary fixes without forcing travel-time recalculation. Request foreground location every 30 seconds. The main Refresh requests location before schedule networking. Hide the location action during refresh and avoid a redundant button when guidance is available.
 - Temporary station routes are shared with the widget, expire after 12 hours, and are cleared when the rider leaves the temporary origin or manually saves another route.
 
 ## Route Defaults
@@ -696,14 +729,20 @@ Important visual details:
 
 ### Screenshot Set and Order
 
-Create fresh screenshots from the current release build. The recommended upload order is:
+Use `AppStoreData/Version-1.6.0` for metadata and both screenshot sizes (including `iPhone-Large`). Keep this order:
 
-1. Main departure list showing upcoming trains and reachability guidance.
-2. At Station experience showing the detected station and the option to view departures from that station.
-3. Departure Details showing the route, scheduled departure and arrival, fares, accessibility, and route stops.
-4. Medium Home Screen widget showing the saved route and upcoming scheduled departures.
-5. Lock Screen Live Activity showing the selected scheduled departure and arrival.
-6. Lock Screen widget showing the next three scheduled departures.
+1. Know when to leave
+2. Home Screen widget
+3. Departure Details
+4. Follow your trip
+5. Lock Screen widget
+6. Lock Screen departure display
+7. Plan your trip
+8. Arrive by
+9. Plan a round trip
+10. Safety
+
+The product page header (3840 x 1646) compares three trains under "Know which train to catch". Search results (3840 x 2560) highlight leave-by guidance under "Leave on time. Catch your train." Retain the Creative-Assets photo credit and adaptation notice. Store listing updates are separate from TestFlight uploads.
 
 Use numbered filename prefixes such as `01-`, `02-`, `03-`, `04-`, and `05-` to preserve the intended upload order. Do not display sequence numbers within the screenshot artwork itself.
 

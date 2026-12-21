@@ -113,6 +113,7 @@
 		F14300000000000000000059 /* HomeWidgetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F14300000000000000000057; };
 		F14300000000000000000062 /* LockScreenWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = F14300000000000000000060; };
 		F14300000000000000000065 /* TripLiveActivityWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = F14300000000000000000063; };
+		FC16000000000000000000A1 /* PATCOColors.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0F00062C6D100100000001 /* PATCOColors.swift */; };
 		F14300000000000000000068 /* WidgetComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = F14300000000000000000066; };
 		F14400000000000000000001 /* TravelEstimateController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F14400000000000000000000; };
 		F14500000000000000000001 /* JourneyLocationController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F14500000000000000000000; };
@@ -618,6 +619,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				FC16000000000000000000A1 /* PATCOColors.swift in Sources */,
 				F14300000000000000000068 /* WidgetComponents.swift in Sources */,
 				F14300000000000000000065 /* TripLiveActivityWidget.swift in Sources */,
 				F14300000000000000000062 /* LockScreenWidget.swift in Sources */,
@@ -796,13 +798,13 @@
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) PATCO_BLUETOOTH_ENABLED";
 				CODE_SIGN_ENTITLEMENTS = NextPATCOTrain/NextPATCOTrain.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 133;
+				CURRENT_PROJECT_VERSION = 281;
 				DEVELOPMENT_ASSET_PATHS = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = NextPATCOTrain/Info.plist;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.travel";
-				MARKETING_VERSION = 1.5.0;
+				MARKETING_VERSION = 1.6.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.rhome.patconext;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -822,13 +824,13 @@
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) PATCO_BLUETOOTH_ENABLED";
 				CODE_SIGN_ENTITLEMENTS = NextPATCOTrain/NextPATCOTrain.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 133;
+				CURRENT_PROJECT_VERSION = 281;
 				DEVELOPMENT_ASSET_PATHS = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = NextPATCOTrain/Info.plist;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.travel";
-				MARKETING_VERSION = 1.5.0;
+				MARKETING_VERSION = 1.6.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.rhome.patconext;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -847,11 +849,11 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = NextPATCOTrainWidget/NextPATCOTrainWidget.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 133;
+				CURRENT_PROJECT_VERSION = 281;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = NextPATCOTrainWidget/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.5.0;
+				MARKETING_VERSION = 1.6.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.rhome.patconext.widget;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -867,11 +869,11 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = NextPATCOTrainWidget/NextPATCOTrainWidget.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 133;
+				CURRENT_PROJECT_VERSION = 281;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = NextPATCOTrainWidget/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.5.0;
+				MARKETING_VERSION = 1.6.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.rhome.patconext.widget;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;

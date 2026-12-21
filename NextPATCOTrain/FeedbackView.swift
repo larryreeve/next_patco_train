@@ -49,22 +49,21 @@ struct FeedbackView: View {
                                     ForEach(["App", "Home Screen widget", "Lock Screen widget", "Live Activity"], id: \.self) { Text($0) }
                                 }
                                 Text("What happened, what did you expect, and approximately when?")
-                                    .font(.footnote).foregroundStyle(.secondary)
+                                    .patcoMenuDescription()
                             }
                             TextField("Your feedback", text: messageBinding,
                                       prompt: Text("Share your feedback.").foregroundColor(.secondary), axis: .vertical)
                                 .lineLimit(isProblem ? 12...24 : 6...12)
                                 .accessibilityLabel("Your feedback")
                                 .accessibilityIdentifier("feedback.message")
-                            Text("\(currentMessage.count) / 3,000 characters").font(.footnote).foregroundStyle(.secondary)
+                            Text("\(currentMessage.count) / 3,000 characters").patcoMenuDescription()
                         } header: {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("What could work better?")
                                     .font(.headline)
-                                    .foregroundStyle(Color.patcoGold)
-                                Text("Share a suggestion or report a problem.")
-                                    .font(.subheadline)
                                     .foregroundStyle(.white)
+                                Text("Share a suggestion or report a problem.")
+                                    .patcoMenuDescription(color: .white.opacity(0.86))
                             }
                             .fixedSize(horizontal: false, vertical: true)
                         }
@@ -75,6 +74,7 @@ struct FeedbackView: View {
                                         .lineLimit(6...12)
                                         .font(.footnote.monospaced())
                                 }
+                                .disclosureGroupStyle(PATCODisclosureStyle())
                                 if diagnostics.count > 20000 {
                                     Text("Please keep diagnostics under 20,000 characters.").foregroundStyle(.red)
                                 }
@@ -89,19 +89,9 @@ struct FeedbackView: View {
                             if currentMessage.count > 3000 {
                                 Text("Please keep your feedback under 3,000 characters.").foregroundStyle(.secondary)
                             }
-                            Button {
-                                Task { await submit() }
-                            } label: {
-                                HStack {
-                                    if sending { ProgressView() }
-                                    Text(sending ? "Sending..." : "Send feedback")
-                                }
-                            }
-                            .buttonStyle(PATCOPrimaryButtonStyle())
-                            .disabled(!canSend)
-                            .accessibilityIdentifier("feedback.send")
-                        } footer: {
                             Text(isProblem ? "Your message, route, and visible schedule diagnostics are sent to the developer. Diagnostics omit coordinates, trip history, and Bluetooth identifiers." : "App and iOS versions are included to help improve your experience.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
                         }
                     }
                     .scrollDismissesKeyboard(.immediately)
@@ -110,7 +100,8 @@ struct FeedbackView: View {
                     .disabled(sending)
                 }
             }
-            .navigationTitle("Send feedback")
+            .navigationTitle(sent ? "Send feedback" : "Feedback")
+            .navigationBarTitleDisplayMode(.inline)
             .task(id: category) {
                 guard isProblem, !diagnosticsGenerated else { return }
                 let snapshot = await SharedTripState.currentAsync()
@@ -128,10 +119,20 @@ struct FeedbackView: View {
             .toolbar {
                 if sent {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") { dismiss() }
-                            .buttonStyle(PATCOToolbarButtonStyle.done)
+                        PATCOCloseButton(label: "Close feedback") { dismiss() }
                     }.patcoFlatToolbar()
                 } else {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            Task { await submit() }
+                        } label: {
+                            if sending { ProgressView() } else { Text("Send") }
+                        }
+                        .buttonStyle(PATCOToolbarButtonStyle.done)
+                        .disabled(!canSend)
+                        .accessibilityLabel(sending ? "Sending feedback" : "Send feedback")
+                        .accessibilityIdentifier("feedback.send")
+                    }.patcoFlatToolbar()
                     ToolbarItem(placement: .topBarLeading) {
                         Button("Cancel") {
                             if trimmedMessage.isEmpty { dismiss() }
@@ -148,7 +149,7 @@ struct FeedbackView: View {
         }
         .tint(Color.patcoWine)
         .environment(\.colorScheme, .light)
-        .presentationBackground(Color.patcoWine)
+        .presentationBackground(Color.patcoHeader)
     }
 
     @MainActor private func submit() async {

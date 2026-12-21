@@ -41,6 +41,7 @@ final class JourneyUITests: XCTestCase {
         XCTAssertTrue(guidance.label.contains("Last known location at"))
         XCTAssertTrue(guidance.label.contains("Between"))
         XCTAssertFalse(guidance.label.contains("Heading"))
+        XCTAssertTrue(guidance.label.contains("Last direction: Eastbound"))
         XCTAssertFalse(guidance.label.contains("Next stop:"))
         XCTAssertTrue(app.buttons["safety.call911"].isHittable)
         XCTAssertTrue(app.buttons["safety.callPolice"].isHittable)
@@ -88,14 +89,21 @@ final class JourneyUITests: XCTestCase {
         info.tap()
         let pdf = app.buttons["PATCO alert instructions (PDF)"]
         reveal(pdf, maximumSwipes: 15)
-        reveal(app.staticTexts["Schedule status"], bottom: 0.60)
         attachScreen("InformationAlerts")
         pdf.tap()
         let close = app.buttons["Close alert instructions"]
         XCTAssertTrue(close.waitForExistence(timeout: 5))
         attachScreen("AlertPDF")
         close.tap()
-        app.buttons["Sign up for text alerts"].tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        let signup = app.buttons["Sign up for text alerts"]
+        reveal(signup)
+        // XCTest can report an element under the translucent header as hittable.
+        if signup.frame.minY < app.frame.height * 0.2 {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+                .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)))
+        }
+        signup.tap()
         XCTAssertTrue(app.staticTexts["PATCOWEEKEND"].waitForExistence(timeout: 5))
         attachScreen("SignupAlerts")
         reveal(app.buttons["Manage or unsubscribe"])
@@ -138,10 +146,17 @@ final class JourneyUITests: XCTestCase {
         XCTAssertTrue(dispatchGuidance.isHittable)
         XCTAssertTrue(dispatchGuidance.label.contains("Your station or next stop"))
         XCTAssertTrue(dispatchGuidance.label.contains("What’s happening"))
-        XCTAssertTrue(dispatchGuidance.label.contains("Your train number"))
+        let exampleButton = app.buttons["safety.dispatchCarNumber"]
+        XCTAssertTrue(exampleButton.isHittable)
+        XCTAssertTrue(exampleButton.label.contains("Car number, if known"))
         XCTAssertGreaterThan(dispatchGuidance.frame.minY, app.buttons["safety.callPolice"].frame.maxY)
         XCTAssertTrue(app.staticTexts["Call first. Share what you know."].isHittable)
         attachScreen("Safety")
+        exampleButton.tap()
+        let carExample = app.navigationBars["Car number example"]
+        XCTAssertTrue(carExample.waitForExistence(timeout: 5))
+        carExample.buttons["Close safety photo"].tap()
+        XCTAssertTrue(carExample.waitForNonExistence(timeout: 5))
         let reporting = app.descendants(matching: .any)["safety.reporting"].firstMatch
         reveal(reporting, bottom: safetyListBottom)
         XCTAssertGreaterThan(reporting.frame.minY, dispatchGuidance.frame.maxY)
@@ -227,7 +242,7 @@ final class JourneyUITests: XCTestCase {
         XCTAssertTrue(viewer.waitForNonExistence(timeout: 5))
 
         app.tabBars.buttons["Trip Planning"].firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["Plan a trip"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["planning.arriveBy"].waitForExistence(timeout: 5))
         let planning = XCTAttachment(screenshot: app.screenshot())
         planning.name = "TripPlanning"
         planning.lifetime = .keepAlways
@@ -295,10 +310,12 @@ final class JourneyUITests: XCTestCase {
     }
 
     func testWaitingForDepartureAndSavedStationLocation() {
-        app.launchArguments = ["-arrivalScreenPreview", "-waitingForDeparturePreview", "-offlineStationPreview"]
+        app.launchArguments = ["-arrivalScreenPreview", "-waitingForDeparturePreview"]
         app.launch()
         let waiting = app.descendants(matching: .any)["trip.waitingForDeparture"]
         XCTAssertTrue(waiting.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.descendants(matching: .any)["trip.nextStop"].firstMatch.exists)
+        XCTAssertFalse(app.descendants(matching: .any)["trip.reminders"].firstMatch.exists)
         XCTAssertTrue(app.descendants(matching: .any)["trip.schedule.departure"].firstMatch.label.contains("Scheduled departure"))
         XCTAssertTrue(app.descendants(matching: .any)["trip.schedule.arrival"].firstMatch.label.contains("Scheduled arrival"))
         let shot = XCTAttachment(screenshot: app.screenshot())
@@ -309,7 +326,7 @@ final class JourneyUITests: XCTestCase {
         reveal(station)
         XCTAssertTrue(station.isHittable)
         station.tap()
-        XCTAssertTrue(app.staticTexts["Saved station location"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Get directions"].waitForExistence(timeout: 5))
         let offline = XCTAttachment(screenshot: app.screenshot())
         offline.name = "SavedStationLocation"
         offline.lifetime = .keepAlways
@@ -321,8 +338,8 @@ final class JourneyUITests: XCTestCase {
         app.launch()
         let lockScreen = app.switches["trip.lockScreen"]
         reveal(lockScreen)
-        XCTAssertTrue(lockScreen.label.contains("Show departure on Lock Screen"))
-        let reminders = app.staticTexts["Reminders"].firstMatch
+        XCTAssertTrue(lockScreen.label.contains("Show schedule on Lock Screen"))
+        let reminders = app.descendants(matching: .any)["trip.reminders"].firstMatch
         reveal(reminders)
         reminders.tap()
         let leave = app.switches["trip.reminder.leave"]
@@ -359,15 +376,14 @@ final class JourneyUITests: XCTestCase {
         let entry = app.buttons["planning.trainsAfter"]
         XCTAssertTrue(entry.waitForExistence(timeout: 5))
         entry.tap()
-        let find = app.buttons["Find trains"]
+        let find = app.buttons["schedule.findTrains"]
+        XCTAssertTrue(find.waitForExistence(timeout: 5))
         XCTAssertFalse(find.isEnabled)
         attachScreen("Trains-after-form")
         app.buttons["schedule.departureTime"].tap()
         let time = app.navigationBars["Departure time"]
         XCTAssertTrue(time.waitForExistence(timeout: 5))
         app.buttons["schedule.setArrivalTime"].tap()
-        XCTAssertTrue(find.isEnabled)
-        find.tap()
         let result = app.buttons.matching(identifier: "schedule.departuresAfterResult").firstMatch
         XCTAssertTrue(result.waitForExistence(timeout: 25))
         XCTAssertTrue(result.label.contains("Arrives"))
@@ -471,7 +487,7 @@ final class JourneyUITests: XCTestCase {
         shot.name = "Arrive-by-planner"
         shot.lifetime = .keepAlways
         add(shot)
-        let findTrains = app.buttons["Find trains"]
+        let findTrains = app.buttons["schedule.findTrains"]
         let chooseTime = app.buttons["schedule.arrivalTime"]
         XCTAssertTrue(chooseTime.isHittable)
         XCTAssertFalse(findTrains.isEnabled)
@@ -486,9 +502,6 @@ final class JourneyUITests: XCTestCase {
         let setTime = app.buttons["schedule.setArrivalTime"]
         XCTAssertTrue(setTime.waitForExistence(timeout: 5))
         setTime.tap()
-        XCTAssertTrue(findTrains.isEnabled)
-        XCTAssertFalse(app.buttons["Edit search"].exists)
-        findTrains.tap()
         let edit = app.buttons["Edit search"]
         XCTAssertTrue(edit.waitForExistence(timeout: 25))
         let results = XCTAttachment(screenshot: app.screenshot())
@@ -611,6 +624,44 @@ final class JourneyUITests: XCTestCase {
         XCTAssertTrue(element.isHittable, "Control should be reachable by scrolling")
     }
 
+    func testSavedRoutesAfterManualTravelModeSelection() {
+        app.launchArguments = ["-storeScreenshots", "-hasSeenLocationPermissionExplanation", "YES"]
+        app.launch()
+        let car = app.buttons["Car"]
+        let walk = app.buttons["Walk"]
+        XCTAssertTrue(car.waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["Auto"].exists)
+        XCTAssertTrue(car.wait(for: \.isSelected, toEqual: true, timeout: 5))
+        walk.tap()
+        XCTAssertTrue(walk.wait(for: \.isSelected, toEqual: true, timeout: 5))
+        XCTAssertFalse(car.isSelected)
+        car.tap()
+        XCTAssertTrue(car.wait(for: \.isSelected, toEqual: true, timeout: 5))
+        XCTAssertFalse(walk.isSelected)
+        app.buttons["home.route.options"].tap()
+        XCTAssertTrue(app.navigationBars["Saved routes"].waitForExistence(timeout: 5))
+    }
+
+    func testSpecialScheduleCardSpacing() {
+        app.launchArguments = ["-storeScreenshots", "-previewScheduleBanner", "-hasSeenLocationPermissionExplanation", "YES"]
+        app.launch()
+        let banner = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Special schedule applied'")).firstMatch
+        XCTAssertTrue(banner.waitForExistence(timeout: 15))
+        app.activate()
+        attachScreen("ScheduleSpacing")
+    }
+
+    func testSavedRoutesFromDepartures() {
+        app.launchArguments = ["-storeScreenshots", "-hasSeenLocationPermissionExplanation", "YES"]
+        app.launch()
+        let options = app.buttons["home.route.options"]
+        XCTAssertTrue(options.waitForExistence(timeout: 15))
+        attachScreen("RouteShortcuts")
+        options.tap()
+        XCTAssertTrue(app.navigationBars["Saved routes"].waitForExistence(timeout: 5))
+        attachScreen("Saved-routes")
+    }
+
     func testCaptureHomeDeparturesOverview() {
         app.launchArguments = ["-storeScreenshots", "-previewUnlikelyDeparture",
                                "-hasSeenLocationPermissionExplanation", "YES"]
@@ -637,11 +688,12 @@ final class JourneyUITests: XCTestCase {
             .press(forDuration: 0.05, thenDragTo:
                 app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.38)))
         capture("Home-Departures-Scrolled")
+        reveal(date)
         date.tap()
         let tomorrow = app.buttons["schedule.tomorrow"]
         XCTAssertTrue(tomorrow.waitForExistence(timeout: 5))
         tomorrow.tap()
-        app.buttons["schedule.showDepartures"].tap()
+        XCTAssertTrue(tomorrow.waitForNonExistence(timeout: 5))
         let heading = app.staticTexts["departures.heading"]
         XCTAssertTrue(heading.waitForExistence(timeout: 5))
         XCTAssertTrue(heading.label.hasPrefix("Departures for "))
@@ -782,7 +834,11 @@ final class JourneyUITests: XCTestCase {
         versionRow.tap()
         let current = app.staticTexts["diagnostics.currentVersion"]
         XCTAssertTrue(current.waitForExistence(timeout: 5))
-        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'feed version'")).firstMatch.exists)
+        for prefix in ["Active feed version: ", "Bundled feed version: "] {
+            let row = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 5))
+            XCTAssertGreaterThan(row.label.count, prefix.count)
+        }
         let minimum = app.staticTexts["diagnostics.minimumVersion"]
         XCTAssertTrue(minimum.waitForExistence(timeout: 15))
         XCTAssertTrue(minimum.label.contains("1.4.0 (Build 67)"))
@@ -872,7 +928,10 @@ final class JourneyUITests: XCTestCase {
         let options = app.buttons["home.route.options"]
         XCTAssertTrue(options.isHittable)
         XCTAssertTrue(reverse.isHittable)
-        XCTAssertEqual(options.frame.midY, reverse.frame.midY, accuracy: 1)
+        let summary = app.buttons["home.route.summary"]
+        XCTAssertEqual(summary.frame.midY, reverse.frame.midY, accuracy: 1)
+        XCTAssertLessThanOrEqual(summary.frame.maxX, reverse.frame.minX)
+        XCTAssertGreaterThan(options.frame.midY, reverse.frame.maxY)
         let home = XCTAttachment(screenshot: app.screenshot())
         home.name = "Compact home route controls"
         home.lifetime = .keepAlways
@@ -898,7 +957,7 @@ final class JourneyUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Driving directions to Lindenwold"].exists)
         stationPage.tap()
         XCTAssertTrue(app.navigationBars["Lindenwold Station"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["Open in Safari"].exists)
+        XCTAssertTrue(app.buttons["View official station page"].exists)
         app.buttons["Close station information"].tap()
         XCTAssertTrue(app.navigationBars["Stations & directions"].waitForExistence(timeout: 5))
     }
@@ -909,12 +968,10 @@ final class JourneyUITests: XCTestCase {
         let information = app.tabBars.buttons["Information"]
         XCTAssertTrue(information.waitForExistence(timeout: 15))
         information.tap()
-        reveal(app.staticTexts["Schedule status"])
-        let details = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Schedule details")).firstMatch
-        reveal(details)
-        details.tap()
-        XCTAssertTrue(app.staticTexts["Bundled feed version"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Active feed version"].exists)
+        reveal(app.staticTexts["information.scheduleValidity"])
+        XCTAssertTrue(app.buttons["Refresh regular timetable"].isHittable)
+        XCTAssertTrue(app.buttons["Refresh special schedules"].isHittable)
+        XCTAssertFalse(app.buttons["Schedule details"].exists)
         let schedule = XCTAttachment(screenshot: app.screenshot())
         schedule.name = "Schedule status and help"
         schedule.lifetime = .keepAlways
@@ -950,6 +1007,11 @@ final class JourneyUITests: XCTestCase {
     }
 
     func testLastTrainReminderCreateRemoveFlow() throws {
+        // Friday and Saturday can have continuous service. Exercise a future weekday.
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        let monday = try XCTUnwrap(calendar.nextDate(after: Date(), matching: DateComponents(hour: 18, weekday: 2), matchingPolicy: .nextTime))
+        app.launchEnvironment["PATCO_UI_EVENING"] = String(monday.timeIntervalSince1970)
         app.launchArguments = ["-hasSeenLocationPermissionExplanation", "YES"]
         app.launch()
         app.tabBars.buttons["Trip Planning"].tap()
@@ -972,19 +1034,19 @@ final class JourneyUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [loaded], timeout: 30), .completed)
         if overnight.exists {
             XCTAssertFalse(disclosure.exists)
-            throw XCTSkip("Continuous overnight service has no last train before a break")
+            return XCTFail("Reminder fixture requires a service break")
         }
         if app.staticTexts["Scheduled departure has passed"].exists {
             XCTAssertFalse(disclosure.exists)
-            throw XCTSkip("Last scheduled departure has passed")
+            return XCTFail("Expected a future departure")
         }
         reveal(disclosure)
         disclosure.tap()
         let setReminder = app.buttons["lastTrain.remind"]
         XCTAssertTrue(setReminder.waitForExistence(timeout: 5))
         if !setReminder.isEnabled {
-            XCTAssertTrue(app.staticTexts["The leave-by time has passed for this travel allowance."].exists)
-            throw XCTSkip("Leave-by time has passed")
+            XCTAssertTrue(app.staticTexts["The leave-by time has passed for this travel allowance. Check upcoming departures."].exists)
+            return XCTFail("Expected a future leave-by time")
         }
         reveal(setReminder)
         setReminder.tap()
@@ -1018,10 +1080,13 @@ final class JourneyUITests: XCTestCase {
         XCTAssertTrue(review.waitForExistence(timeout: 5))
         reveal(review)
         XCTAssertTrue(review.isHittable)
+        let feedback = app.buttons["information.feedback"]
+        XCTAssertTrue(feedback.exists)
+        XCTAssertGreaterThanOrEqual(feedback.frame.minY, review.frame.maxY)
+        XCTAssertLessThanOrEqual(feedback.frame.minY - review.frame.maxY, 12)
         let patcoOnX = app.buttons["information.patcoOnX"]
         XCTAssertTrue(patcoOnX.exists)
-        XCTAssertGreaterThanOrEqual(review.frame.minY, patcoOnX.frame.maxY)
-        XCTAssertLessThanOrEqual(review.frame.minY - patcoOnX.frame.maxY, 12)
+        XCTAssertLessThan(patcoOnX.frame.maxY, feedback.frame.minY)
         XCTAssertTrue(app.staticTexts["Write a review"].exists)
     }
 
@@ -1111,8 +1176,12 @@ final class JourneyUITests: XCTestCase {
         XCTAssertFalse(app.alerts.firstMatch.exists, "Opening diagnostics must not request Bluetooth permission")
         let includeBluetooth = app.switches["survey.includeBluetooth"]
         XCTAssertTrue(includeBluetooth.exists)
-        includeBluetooth.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
-        XCTAssertEqual(includeBluetooth.value as? String, "0")
+        reveal(includeBluetooth)
+        XCTAssertEqual(includeBluetooth.value as? String, "1")
+        includeBluetooth.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+            .withOffset(CGVector(dx: -24, dy: 0)).tap()
+        expectation(for: NSPredicate(format: "value == %@", "0"), evaluatedWith: includeBluetooth)
+        waitForExpectations(timeout: 5)
         start.tap()
         XCTAssertEqual(start.label, "Stop survey")
         let networkUpdated = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Cellular path" )).firstMatch
@@ -1370,7 +1439,12 @@ final class JourneyUITests: XCTestCase {
         let departure = app.descendants(matching: .any).matching(identifier: "trip.schedule.departure").firstMatch
         let arrival = app.descendants(matching: .any).matching(identifier: "trip.schedule.arrival").firstMatch
         reveal(arrival)
-        XCTAssertLessThanOrEqual(departure.frame.maxY, arrival.frame.minY)
+        // XCTest can round shared row edges differently by a fraction of a point.
+        XCTAssertLessThanOrEqual(departure.frame.maxY, arrival.frame.minY + 0.001)
+        let layout = XCTAttachment(screenshot: app.screenshot())
+        layout.name = "Pre-trip summary at accessibility XXXL"
+        layout.lifetime = .keepAlways
+        add(layout)
         reveal(app.switches["trip.start"])
         XCTAssertTrue(app.switches["trip.start"].isHittable)
     }
@@ -1379,9 +1453,15 @@ final class JourneyUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.descendants(matching: .any)["trip.arrival.estimated"].firstMatch.waitForExistence(timeout: 10))
         XCTAssertFalse(app.staticTexts["trip.progress.status"].exists)
-        XCTAssertFalse(app.staticTexts["trip.nextStop"].exists)
+        XCTAssertTrue(app.staticTexts["trip.nextStop"].exists)
+        let earlier = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Show earlier stations'")).firstMatch
+        if earlier.exists {
+            reveal(earlier)
+            earlier.tap()
+        }
         let stop = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Passed, inferred from trip progress")).firstMatch
         reveal(stop)
+        XCTAssertTrue(stop.label.contains("Passed (estimated)"))
         XCTAssertTrue(stop.label.contains("Scheduled departure"))
         XCTAssertFalse(app.staticTexts["Passed (inferred)"].exists)
         XCTAssertFalse(stop.label.contains("Inferred from route progress"))
@@ -1453,6 +1533,28 @@ final class JourneyUITests: XCTestCase {
         XCTAssertEqual(route.label, originalRoute)
     }
 
+    func testTripPlanningPreservesDepartureDate() {
+        app.launchArguments = ["-hasSeenLocationPermissionExplanation", "YES"]
+        app.launch()
+        let route = app.buttons["home.route.summary"]
+        XCTAssertTrue(route.waitForExistence(timeout: 15))
+        let originalRoute = route.label
+        let date = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Choose departure date,'")).firstMatch
+        let today = date.label
+        date.tap()
+        app.buttons["schedule.tomorrow"].tap()
+        XCTAssertTrue(app.buttons["schedule.tomorrow"].waitForNonExistence(timeout: 5))
+        XCTAssertNotEqual(date.label, today)
+        app.tabBars.buttons["Trip Planning"].tap()
+        XCTAssertTrue(app.buttons["planning.trainsAfter"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["planning.leaveNow"].exists)
+        attachScreen("TripPlanningMenu")
+        app.tabBars.buttons["Departures"].tap()
+        XCTAssertTrue(route.waitForExistence(timeout: 5))
+        XCTAssertEqual(route.label, originalRoute)
+        XCTAssertNotEqual(date.label, today)
+    }
+
     func testTomorrowShortcutPreservesRoute() {
         app.launchArguments = ["-hasSeenLocationPermissionExplanation", "YES"]
         app.launch()
@@ -1469,18 +1571,13 @@ final class JourneyUITests: XCTestCase {
         pickerShot.lifetime = .keepAlways
         add(pickerShot)
         tomorrow.tap()
-        let showDepartures = app.buttons["schedule.showDepartures"]
-        XCTAssertTrue(showDepartures.isHittable)
-        let tomorrowAction = showDepartures.label
-        showDepartures.tap()
+        XCTAssertTrue(tomorrow.waitForNonExistence(timeout: 5))
         XCTAssertTrue(route.waitForExistence(timeout: 5))
         XCTAssertEqual(route.label, originalRoute)
         XCTAssertNotEqual(date.label, todayLabel)
         date.tap()
         app.buttons["Today"].tap()
-        XCTAssertTrue(showDepartures.isHittable)
-        XCTAssertNotEqual(showDepartures.label, tomorrowAction)
-        showDepartures.tap()
+        XCTAssertTrue(tomorrow.waitForNonExistence(timeout: 5))
         XCTAssertTrue(route.waitForExistence(timeout: 5))
         XCTAssertEqual(date.label, todayLabel)
     }
@@ -1819,6 +1916,7 @@ final class JourneyUITests: XCTestCase {
         reveal(destinationInfo)
         XCTAssertTrue(departureInfo.exists)
         XCTAssertTrue(destinationInfo.isHittable)
+        attachScreen("Expanded-fares")
     }
 
     func testScheduledAndEstimatedTimesAndMapFollowing() {
@@ -1846,8 +1944,9 @@ final class JourneyUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["trip.arrival.scheduled"].firstMatch.waitForExistence(timeout: 10))
         XCTAssertFalse(app.staticTexts["Unavailable"].exists)
         XCTAssertFalse(app.staticTexts["trip.progress.status"].exists)
-        XCTAssertFalse(app.staticTexts["trip.nextStop"].exists)
-        let status = app.staticTexts["trip.stops.locationStatus"]
+        XCTAssertTrue(app.staticTexts["trip.nextStop"].label.contains("Next expected stop"))
+        let status = app.staticTexts["trip.arrival.locationStatus"]
+        XCTAssertFalse(app.staticTexts["trip.stops.locationStatus"].exists)
         reveal(status)
         XCTAssertTrue(status.label.contains("Location unavailable"))
         XCTAssertFalse(app.staticTexts["Phone location unavailable"].exists,
@@ -1873,10 +1972,9 @@ final class JourneyUITests: XCTestCase {
         arrivalScreenshot.lifetime = .keepAlways
         add(arrivalScreenshot)
         XCTAssertFalse(app.staticTexts["trip.progress.status"].exists)
-        XCTAssertFalse(app.staticTexts["trip.nextStop"].exists)
-        let progress = app.staticTexts["trip.stops.locationStatus"]
-        reveal(progress)
-        XCTAssertTrue(progress.label.contains("Progress estimated"))
+        XCTAssertTrue(app.staticTexts["trip.nextStop"].label.contains("Next expected stop"))
+        XCTAssertFalse(app.staticTexts["trip.stops.locationStatus"].exists)
+        XCTAssertTrue(arrivalStatus.label.contains("Progress estimated"))
         XCTAssertFalse(app.staticTexts["Near this station"].exists)
         XCTAssertFalse(app.staticTexts["Possible location"].exists)
         let screenshot = XCTAttachment(screenshot: app.screenshot())
@@ -1889,7 +1987,7 @@ final class JourneyUITests: XCTestCase {
         app.launchArguments += ["-undergroundTrackingPreview"]
         app.launch()
         XCTAssertTrue(app.descendants(matching: .any)["trip.arrival.estimated"].firstMatch.waitForExistence(timeout: 10))
-        XCTAssertFalse(app.staticTexts["trip.nextStop"].exists)
+        XCTAssertTrue(app.staticTexts["trip.nextStop"].exists)
         XCTAssertFalse(app.staticTexts["trip.progress.status"].exists)
         XCTAssertFalse(app.staticTexts["trip.estimatedStation"].exists)
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Updated")).firstMatch.exists)

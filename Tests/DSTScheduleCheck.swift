@@ -101,7 +101,7 @@ struct DSTScheduleCheck {
         let widget = try SourceInspection.widget()
         XCTAssertTrue(widget.contains("entry.hasUnconfirmedTimes || entry.scheduleExpired"))
         XCTAssertTrue(widget.contains("Link(\"Check train times\", destination: entry.schedulePDFURL"))
-        XCTAssertTrue(widget.contains("timeZone: PATCOClock.calendar.timeZone) + PATCOClock.timeZoneSuffix(date)"))
+        XCTAssertTrue(widget.contains("let calendar = PATCOClock.calendar") && widget.contains("timeZone: calendar.timeZone) + PATCOClock.timeZoneSuffix(date)"))
         let detail = try String(contentsOfFile: "NextPATCOTrain/TripDetailPresentation.swift", encoding: .utf8)
         XCTAssertTrue(detail.contains("isSpecialSchedule: departure.isSpecialSchedule"))
         let tracking = try String(contentsOfFile: "NextPATCOTrain/PATCOLiveActivityStarter.swift", encoding: .utf8)

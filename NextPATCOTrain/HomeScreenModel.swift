@@ -67,7 +67,7 @@ extension HomeScreenModel {
         if let request = try? storage.begin(dates: dates, now: Date(), interval: 0, force: true) {
             try? storage.complete(request, batch: .init(schedules: cached, completedDates: dates), now: Date())
         }
-        SharedReachabilityModeStore.save(mode: .driving, originId: "2")
+        SharedReachabilityModeStore.save(mode: .driving, originId: "2", isManual: false)
         return model
     }
 }
@@ -181,7 +181,9 @@ final class HomeScreenModel {
         reloadWidgets: { [weak self] in self?.requestWidgetReload(reason: $0, force: true) })
 
     var reachability: HomeReachabilityPresentation {
-        .init(isViewingToday: schedule.isViewingToday, departures: departures, sharedTrip: sharedTrip,
+        // The shared mode preference isn't observable and changing it needn't change any departures.
+        access(keyPath: \.reachability)
+        return .init(isViewingToday: schedule.isViewingToday, departures: departures, sharedTrip: sharedTrip,
               authorizationStatus: locationProvider.authorizationStatus, reachabilityLocation: reachabilityLocation,
               isUsingTemporaryStationRoute: route.isUsingTemporaryStationRoute,
               drivingEstimateInFlight: travelEstimates.drivingEstimateInFlight,
@@ -202,7 +204,7 @@ final class HomeScreenModel {
             hasSeenLocationPermissionExplanation = true
             startLocationUpdatesIfAuthorized()
         case .notDetermined:
-            isShowingLocationPermissionExplanation = !hasSeenLocationPermissionExplanation
+            break
         case .denied, .restricted:
             hasSeenLocationPermissionExplanation = true
         @unknown default:
@@ -235,6 +237,10 @@ final class HomeScreenModel {
     }
 
     func requestLocationAccess() {
+        if locationProvider.authorizationStatus == .notDetermined && !hasSeenLocationPermissionExplanation {
+            isShowingLocationPermissionExplanation = true
+            return
+        }
         locationProvider.startUpdatingLocation()
     }
 
@@ -483,7 +489,9 @@ final class HomeScreenModel {
     func setReachabilityMode(_ mode: StationTravelMode) {
         guard let origin = route.selectedStation(route.originId) else { return }
 
-        SharedReachabilityModeStore.save(mode: mode.sharedMode, originId: origin.id)
+        withMutation(keyPath: \.reachability) {
+            SharedReachabilityModeStore.save(mode: mode.sharedMode, originId: origin.id)
+        }
         refreshReachabilityModeSelection()
     }
 

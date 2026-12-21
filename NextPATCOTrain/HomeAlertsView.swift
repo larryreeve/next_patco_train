@@ -7,6 +7,7 @@ struct HomeAlertsView: View {
     var showsSavedAlerts = false
     let refresh: () -> Void
     @State private var isAlertsExpanded = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -18,7 +19,7 @@ struct HomeAlertsView: View {
                 Spacer()
 
                 Button {
-                    withAnimation(.easeInOut(duration: 0.2)) {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
                         isAlertsExpanded.toggle()
                     }
                 } label: {
@@ -26,7 +27,7 @@ struct HomeAlertsView: View {
                         isAlertsExpanded ? "Hide" : "View",
                         systemImage: isAlertsExpanded ? "chevron.up" : "chevron.down"
                     )
-                    .font(.caption.weight(.bold))
+                    .font(.callout.weight(.semibold))
                 }
                 .buttonStyle(.bordered)
                 .tint(Color.patcoGold)
@@ -36,7 +37,9 @@ struct HomeAlertsView: View {
                 Button {
                     refresh()
                 } label: {
-                    Image(systemName: "arrow.clockwise")
+                    PATCORefreshIcon(busy: isLoading)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .disabled(isLoading)
                 .tint(Color.patcoGold)
@@ -46,8 +49,7 @@ struct HomeAlertsView: View {
             alertContent
             if showsSavedAlerts {
                 Text("Updates unavailable. These alerts may have changed.")
-                    .font(.caption)
-                    .foregroundStyle(.white.opacity(0.84))
+                    .patcoMenuDescription(color: .white.opacity(0.86))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -74,16 +76,14 @@ struct HomeAlertsView: View {
 
                 if let lastUpdated = lastUpdated {
                     Text("Updated \(lastUpdated.formatted(date: .omitted, time: .shortened))")
-                        .font(.caption2)
-                        .foregroundStyle(.white.opacity(0.55))
+                        .patcoMenuDescription(color: .white.opacity(0.86))
                 }
             } else if let firstAlert = alerts.first {
                 AlertRow(alert: firstAlert, lineLimit: 2)
 
                 if alerts.count > 1 {
                     Text(showsSavedAlerts ? "\(alerts.count) saved alerts" : "\(alerts.count) alerts")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.62))
+                        .patcoMenuDescription(color: .white.opacity(0.86))
                 }
             }
         }

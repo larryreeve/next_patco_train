@@ -9,44 +9,46 @@ import WidgetKit
 
 struct PATCOTextAlerts: View {
     @State private var showPDF = false
+    @State private var copiedKeyword: String?
     @State private var showSource = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 4) {
             Label("PATCO text alerts", systemImage: "message.fill")
-                .font(.subheadline.bold())
+                .patcoMenuTitle()
                 .accessibilityAddTraits(.isHeader)
             Text("Get texts from PATCO about service disruptions and station outages.")
-                .foregroundStyle(Color.patcoSurfaceText.opacity(0.72))
+                .patcoMenuDescription()
             DisclosureGroup("Sign up for text alerts") {
                 VStack(alignment: .leading, spacing: 10) {
-                    signup
+                    signup(interactive: true)
                     Link("Open Messages", destination: URL(string: "sms:888777")!)
                         .buttonStyle(PATCOPrimaryButtonStyle())
                 }
                 .padding(.vertical, 8)
                 .foregroundStyle(Color.patcoSurfaceText)
             }
-            Divider()
+            PATCOSectionRule()
             DisclosureGroup("Manage or unsubscribe") {
                 unsubscribe
                     .foregroundStyle(Color.patcoSurfaceText)
                     .padding(.vertical, 8)
             }
-            Divider()
+            PATCOSectionRule()
             Button { showPDF = true } label: {
                 HStack {
                     Text("PATCO alert instructions (PDF)")
                     Spacer(minLength: 4)
                     Image(systemName: "doc.text").accessibilityHidden(true)
                 }
-                .font(.callout)
+                .patcoMenuTitle()
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
         }
         .font(.callout)
         .foregroundStyle(Color.patcoAccent)
+        .disclosureGroupStyle(PATCODisclosureStyle())
         .tint(Color.patcoAccent)
         .fixedSize(horizontal: false, vertical: true)
         .padding(14)
@@ -75,13 +77,13 @@ struct PATCOTextAlerts: View {
         }
     }
 
-    @ViewBuilder private var signup: some View {
+    @ViewBuilder private func signup(interactive: Bool) -> some View {
         Text("Text each keyword separately to **888777**. Wait for a confirmation for each one.")
         Text("Train delays of 10 minutes or more").bold()
-        keyword("PATCO", "Weekdays, 6:30 AM to 7 PM")
-        keyword("PATCONIGHT", "Weeknights, 7 PM to 6:30 AM")
-        keyword("PATCOWEEKEND", "Friday 7 PM to Monday 6:30 AM")
-        keyword("PATCOSTATION", "Parking, elevator and escalator alerts")
+        keyword("PATCO", "Weekdays, 6:30 AM to 7 PM", interactive)
+        keyword("PATCONIGHT", "Weeknights, 7 PM to 6:30 AM", interactive)
+        keyword("PATCOWEEKEND", "Friday 7 PM to Monday 6:30 AM", interactive)
+        keyword("PATCOSTATION", "Parking, elevator and escalator alerts", interactive)
         Text("Carrier messaging rates may apply.").font(.footnote)
     }
 
@@ -91,8 +93,8 @@ struct PATCOTextAlerts: View {
 
     private var guide: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("PATCO text alerts").font(.title.bold()).foregroundStyle(Color.patcoWine)
-            signup
+            Text("PATCO text alerts").patcoMenuTitle()
+            signup(interactive: false)
             Text("Manage or unsubscribe").font(.headline).foregroundStyle(Color.patcoWine)
             unsubscribe
         }
@@ -103,9 +105,33 @@ struct PATCOTextAlerts: View {
         .dynamicTypeSize(.large)
     }
 
-    private func keyword(_ code: String, _ detail: String) -> some View {
+    private func keyword(_ code: String, _ detail: String, _ interactive: Bool) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(code).bold().textSelection(.enabled)
+            let name = Text(code).bold().textSelection(.enabled)
+            if interactive {
+                let copy = Button {
+                    UIPasteboard.general.string = code
+                    copiedKeyword = code
+                } label: {
+                    Image(systemName: copiedKeyword == code ? "checkmark" : "doc.on.doc")
+                        .foregroundStyle(Color.patcoWine)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Copy \(code) for \(code == "PATCOSTATION" ? detail : "train delays, " + detail)")
+                .task(id: copiedKeyword) {
+                    guard copiedKeyword == code else { return }
+                    try? await Task.sleep(for: .seconds(2))
+                    if !Task.isCancelled { copiedKeyword = nil }
+                }
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 0) { name; copy }
+                    VStack(alignment: .leading, spacing: 0) { name; copy }
+                }
+            } else {
+                name
+            }
             Text(detail).font(.footnote)
         }
     }
@@ -154,6 +180,7 @@ private enum ScheduleVersionText {
 }
 
 struct AboutView: View {
+    @State private var isAboutExpanded = true
     @EnvironmentObject private var upgradePolicy: UpgradePolicyController
     @Environment(\.openURL) private var openURL
     let savedRouteStore: SavedRouteStore
@@ -169,15 +196,36 @@ struct AboutView: View {
     let onReloadSchedule: (@escaping @MainActor (PATCOGTFSUpdateService.UpdateStage) -> Void) async -> String
     let onOpenURL: (URL) -> Void
 
-    @State private var isReloadingSchedule = false
-    @State private var scheduleReloadMessage: String?
+    var onSpecialSchedulesChecked: () -> Void = {}
+
+    @AppStorage("gtfsLastUpdateFailed", store: UserDefaults(suiteName: "group.com.rhome.patconext"))
+    private var regularCheckFailed = false
+    @State private var regularUnavailable = false
+    @State private var specialDay: SpecialScheduleSnapshot.Day?
+    @State private var checkingSpecials = false
+    @State private var failedSpecialAttempt: Date?
     @State private var scheduleReloadStage: PATCOGTFSUpdateService.UpdateStage?
     @State private var showDiagnostics = false
     @State private var showLiveLocationDiagnostics = false
     @State private var showsStations = false
     @State private var showsFeedback = false
-    @State private var showsTrackingAccuracy = true
-    @State private var showsTravelSafety = true
+    @State private var showsTrackingAccuracy = false
+    @State private var showsTravelSafety = false
+
+    private var informationTitle: some View {
+        Text("Information")
+            .font(.headline)
+            .foregroundStyle(.white)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("information.title")
+            .onTapGesture(count: 5) {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    showDiagnostics.toggle()
+                }
+            }
+    }
 
     var body: some View {
         NavigationStack {
@@ -185,46 +233,14 @@ struct AboutView: View {
                 VStack(spacing: 0) {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 16) {
-                            HStack(alignment: .center, spacing: 12) {
-                            Image(systemName: "tram.fill")
-                                .font(.title3.weight(.bold))
-                                .foregroundStyle(Color.patcoSurfaceText)
-                                .frame(width: 42, height: 42)
-                                .background(Color.patcoGold, in: Circle())
-
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("Next PATCO Train")
-                                    .font(.title3.weight(.bold))
-                                    .foregroundStyle(Color.patcoGold)
-                                    .accessibilityIdentifier("information.title")
-
-                                Text("Unofficial PATCO schedule app")
-                                    .font(.footnote.weight(.semibold))
-                                    .foregroundStyle(.white)
-
-                                Text(versionText)
-                                    .font(.caption2.weight(.medium).monospacedDigit())
-                                    .foregroundStyle(Color.white.opacity(0.82))
-                            }
-                        }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.vertical, 4)
-                            .padding(.horizontal, 24)
-                            .contentShape(Rectangle())
-                            .onTapGesture(count: 5) {
-                                withAnimation(.easeInOut(duration: 0.2)) {
-                                    showDiagnostics.toggle()
-                                }
-                            }
-
                         if showDiagnostics {
                             VStack(alignment: .leading, spacing: 8) {
                                 Label("Diagnostics", systemImage: "waveform.path.ecg")
-                                    .font(.subheadline.weight(.bold))
+                                    .font(.headline)
                                     .foregroundStyle(Color.patcoSurfaceText)
                                     .accessibilityIdentifier("information.diagnostics.title")
 
-                                Divider()
+                                PATCOSectionRule()
                                 NavigationLink {
                                     versionDetails
                                 } label: {
@@ -233,10 +249,10 @@ struct AboutView: View {
                                 .buttonStyle(.plain)
                                 .accessibilityIdentifier("diagnostics.versionInformation")
 
-                                Divider()
+                                PATCOSectionRule()
                                 diagnosticsHeading("Diagnostic collection")
                                 DiagnosticCollectionControls()
-                                Divider()
+                                PATCOSectionRule()
                                 diagnosticsHeading("Activity")
                                 NavigationLink {
                                     WidgetDiagnosticsView(isArrivalLog: true)
@@ -260,11 +276,11 @@ struct AboutView: View {
                                 .buttonStyle(.plain)
                                 .accessibilityIdentifier("diagnostics.widgetActivity")
                                 Text("Arrival exports include location history. Widget activity omits coordinates.")
-                                    .font(.caption)
+                                    .patcoMenuDescription()
                                     .foregroundStyle(Color.patcoSurfaceText.opacity(0.72))
                                     .fixedSize(horizontal: false, vertical: true)
 
-                                Divider()
+                                PATCOSectionRule()
                                 diagnosticsHeading("Live tools")
                                 Button {
                                     showLiveLocationDiagnostics = true
@@ -298,7 +314,7 @@ struct AboutView: View {
                                 }
                                 #endif
 
-                                Divider()
+                                PATCOSectionRule()
                                 diagnosticsHeading("Reports")
                                 ForEach(DiagnosticReportKind.allCases) { kind in
                                     NavigationLink {
@@ -309,7 +325,7 @@ struct AboutView: View {
                                     .buttonStyle(.plain)
                                 }
                                 if SavedRoutesFeature.isAvailable {
-                                    Divider()
+                                    PATCOSectionRule()
                                     diagnosticsHeading("Experimental features")
                                     Toggle("Enable saved routes", isOn: Binding(
                                         get: { savedRouteStore.shortcutsEnabled },
@@ -319,10 +335,10 @@ struct AboutView: View {
                                         .tint(Color.patcoAccent)
                                         .frame(minHeight: 44)
                                 }
-                                Divider()
+                                PATCOSectionRule()
                                 diagnosticsHeading("Build")
                                 Text("Built: \(buildTimestampText)")
-                                    .font(.caption)
+                                    .patcoMenuDescription()
                                     .foregroundStyle(Color.patcoSurfaceText.opacity(0.72))
                                     .fixedSize(horizontal: false, vertical: true)
                                     .textSelection(.enabled)
@@ -333,14 +349,24 @@ struct AboutView: View {
                             .transition(.opacity.combined(with: .move(edge: .top)))
                         }
 
-                        VStack(alignment: .leading, spacing: 16) {
-                            Text("Next PATCO Train is an unofficial PATCO schedule app and is not affiliated with or endorsed by PATCO or the Delaware River Port Authority.")
+                        DisclosureGroup(isExpanded: $isAboutExpanded) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Next PATCO Train").font(.headline)
+                                Text(versionText).font(.footnote).monospacedDigit()
+                                    .foregroundStyle(Color.patcoCharcoal.opacity(0.74))
+                                Text("This unofficial schedule app is not affiliated with or endorsed by PATCO or the Delaware River Port Authority.")
+                                    .font(.callout)
+                                Text("Train times come from published PATCO schedules, not live arrivals.")
+                                    .font(.callout)
+                            }
+                            .foregroundStyle(Color.patcoSurfaceText)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        } label: {
+                            Text("About").patcoMenuTitle().accessibilityAddTraits(.isHeader)
                         }
-                        .font(.callout)
-                        .foregroundStyle(Color.patcoSurfaceText.opacity(0.72))
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(14)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .disclosureGroupStyle(PATCODisclosureStyle())
+                        .tint(Color.patcoAccent)
+                        .padding(.horizontal, 14)
                         .patcoBrandedPanel()
 
                         VStack(spacing: 8) {
@@ -358,6 +384,12 @@ struct AboutView: View {
                                     requestLocation: onRequestLocation,
                                     openDirections: openStationDirections)
                             }
+                        }
+                        .patcoMenuPanel()
+
+                        Text("Official resources")
+                            .patcoSectionHeading()
+                        VStack(spacing: 8) {
                             aboutLinkRow(
                                 title: "Official PATCO website",
                                 subtitle: "Schedules and service information",
@@ -373,7 +405,102 @@ struct AboutView: View {
                                 opensExternally: true
                             )
                             .accessibilityIdentifier("information.patcoOnX")
+                        }
+                        .patcoMenuPanel()
+                        PATCOTextAlerts()
 
+                        Text("Help")
+                            .patcoSectionHeading()
+                        VStack(alignment: .leading, spacing: 0) {
+                            DisclosureGroup {
+                                Text("The app automatically selects Car or Walk based on your distance from the station and the time before departure. Tap Car or Walk to override that choice for this starting station for up to 3 hours.")
+                                    .font(.callout)
+                                    .foregroundStyle(Color.patcoSurfaceText.opacity(0.72))
+                                    .fixedSize(horizontal: false, vertical: true)
+
+                                Text("By default, leave-by estimates include 2 minutes to reach the platform on foot or 3 minutes to park and reach the platform by car. In Departure Details, edit the time at the station to customize both allowances for your route.")
+                                    .font(.callout)
+                                    .foregroundStyle(Color.patcoSurfaceText.opacity(0.72))
+                                    .fixedSize(horizontal: false, vertical: true)
+
+                                if let locationActionTitle {
+                                    Button(locationActionTitle) {
+                                        performLocationAction()
+                                    }
+                                    .font(.subheadline.weight(.semibold))
+                                    .buttonStyle(PATCOSecondaryButtonStyle())
+                                    .tint(Color.patcoAccent)
+                                }
+                            } label: {
+                                Label("Getting to your train", systemImage: "figure.walk.motion")
+                            }
+                            .tint(Color.patcoAccent)
+                            PATCOSectionRule()
+                            DisclosureGroup {
+                                Text("Touch and hold an empty area of your Home Screen. Tap Edit, then Add Widget. Search for Next PATCO Train, choose a size, then tap Add Widget and Done.")
+                                    .font(.callout)
+                                    .foregroundStyle(Color.patcoSurfaceText.opacity(0.72))
+                                    .fixedSize(horizontal: false, vertical: true)
+
+                                Text("iOS decides when the widget refreshes. If your travel estimate expires, the widget can still show scheduled departures. Open the app for a fresh estimate.")
+                                    .font(.callout)
+                                    .foregroundStyle(Color.patcoSurfaceText.opacity(0.72))
+                                    .fixedSize(horizontal: false, vertical: true)
+                            } label: {
+                                Label("Add the Home Screen widget", systemImage: "plus.square.on.square")
+                                    .accessibilityAddTraits(.isHeader)
+                            }
+                            .tint(Color.patcoAccent)
+                            PATCOSectionRule()
+                            DisclosureGroup {
+                                Text("Touch and hold your Lock Screen, then tap Customize. Tap Add Widgets below the clock, select Next PATCO Train, and tap the rectangular widget. Close the widget picker, then tap Done.")
+                                    .font(.callout)
+                                    .foregroundStyle(Color.patcoSurfaceText.opacity(0.72))
+                                    .fixedSize(horizontal: false, vertical: true)
+
+                                Text("The widget shows upcoming scheduled trains. For one train’s scheduled times, open Departure Details and tap Show schedule on Lock Screen.")
+                                    .font(.callout)
+                                    .foregroundStyle(Color.patcoSurfaceText.opacity(0.72))
+                                    .fixedSize(horizontal: false, vertical: true)
+                            } label: {
+                                Label("Add the Lock Screen widget", systemImage: "plus.square.on.square")
+                                    .accessibilityAddTraits(.isHeader)
+                            }
+                            .tint(Color.patcoAccent)
+                            PATCOSectionRule()
+                            DisclosureGroup {
+                                Text("A regular timetable check is good for the rest of the day. A check for today’s special schedules is good for 15 minutes. When a check expires, tap the refresh arrow next to that schedule to check again.")
+                                    .font(.subheadline)
+                                    .foregroundStyle(Color.patcoSurfaceText.opacity(0.72))
+                                    .fixedSize(horizontal: false, vertical: true)
+
+                                Text("Not verified doesn’t necessarily mean the timetable has expired. The validity date shows the last day the regular timetable covers.")
+                                    .font(.subheadline)
+                                    .foregroundStyle(Color.patcoSurfaceText.opacity(0.72))
+                                    .fixedSize(horizontal: false, vertical: true)
+                            } label: {
+                                Label("Schedule checks and expiration", systemImage: "arrow.clockwise")
+                            }
+                            .tint(Color.patcoAccent)
+                            PATCOSectionRule()
+                            DisclosureGroup {
+                                Text("Create a personal shortcut in the Shortcuts app using the Get Next PATCO Trains action, then give it a phrase such as \"What are the next PATCO trains?\"")
+                                    .font(.callout)
+                                    .foregroundStyle(Color.patcoSurfaceText.opacity(0.72))
+                                    .fixedSize(horizontal: false, vertical: true)
+                            } label: {
+                                Label("Siri shortcut", systemImage: "sparkles")
+                            }
+                            .tint(Color.patcoAccent)
+                        }
+                        .disclosureGroupStyle(PATCODisclosureStyle())
+                        .padding(.horizontal, 14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .patcoBrandedPanel()
+
+                        Text("Feedback")
+                            .patcoSectionHeading()
+                        VStack(spacing: 8) {
                             aboutLinkRow(
                                 title: "Write a review",
                                 subtitle: "Share your experience on the App Store",
@@ -390,233 +517,64 @@ struct AboutView: View {
                             .accessibilityIdentifier("information.feedback")
                             .sheet(isPresented: $showsFeedback) { FeedbackView() }
                         }
-                        .padding(9)
-                        .background(Color.patcoPanel, in: RoundedRectangle(cornerRadius: 18))
-                        .padding(.horizontal, 16)
+                        .patcoMenuPanel()
 
-                        Text("Help")
-                            .font(.headline)
-                            .foregroundStyle(Color.patcoGold)
-                            .padding(.horizontal, 24)
-                            .accessibilityAddTraits(.isHeader)
-
-                        VStack(alignment: .leading, spacing: 8) {
-                            Label("Getting to your train", systemImage: "figure.walk.motion")
-                                .font(.subheadline.weight(.bold))
-                                .foregroundStyle(Color.patcoSurfaceText)
-
-                            Text("Choose walking or driving to see whether you can reach a departure in time. Leave-by estimates allow about 2 minutes to reach the platform when walking, or 3 minutes to park and reach it when driving. Allow extra time when needed.")
-                                .font(.callout)
-                                .foregroundStyle(Color.patcoSurfaceText.opacity(0.72))
-                                .fixedSize(horizontal: false, vertical: true)
-
-                            if let locationActionTitle {
-                                Button(locationActionTitle) {
-                                    performLocationAction()
+                        Text("Travel information")
+                            .patcoSectionHeading()
+                        VStack(alignment: .leading, spacing: 0) {
+                            DisclosureGroup(isExpanded: $showsTravelSafety) {
+                                VStack(alignment: .leading, spacing: 12) {
+                                    Text("Schedules, arrival estimates, travel times, and predictions about which trains you can make may be inaccurate, delayed, or unavailable. Estimates are not guarantees. Check official PATCO schedules, service alerts, and station announcements before traveling.")
+                                    Text("Station accessibility information does not confirm current elevator availability. Verify accessibility arrangements with PATCO. Do not interact with the app while driving.")
                                 }
-                                .font(.subheadline.weight(.semibold))
-                                .buttonStyle(PATCOSecondaryButtonStyle())
-                                .tint(Color.patcoAccent)
-                            }
-
-                            Divider()
-
-                            Label("Add the Home Screen widget", systemImage: "plus.square.on.square")
-                                .font(.subheadline.weight(.bold))
-                                .foregroundStyle(Color.patcoSurfaceText)
-                                .accessibilityAddTraits(.isHeader)
-
-                            Text("Touch and hold an empty area of your Home Screen. Tap Edit, then Add Widget. Search for Next PATCO Train, choose a size, then tap Add Widget and Done.")
-                                .font(.callout)
-                                .foregroundStyle(Color.patcoSurfaceText.opacity(0.72))
-                                .fixedSize(horizontal: false, vertical: true)
-
-                            Text("Widgets keep schedules current, but iOS may limit location updates. Open the app for the most accurate estimate.")
-                                .font(.caption)
-                                .foregroundStyle(Color.patcoSurfaceText.opacity(0.72))
-                                .fixedSize(horizontal: false, vertical: true)
-
-                            Divider()
-
-                            Label("Add the Lock Screen widget", systemImage: "plus.square.on.square")
-                                .font(.subheadline.weight(.bold))
-                                .foregroundStyle(Color.patcoSurfaceText)
-                                .accessibilityAddTraits(.isHeader)
-
-                            Text("Touch and hold your Lock Screen, then tap Customize. Tap Add Widgets below the clock, select Next PATCO Train, and tap the rectangular widget. Close the widget picker, then tap Done.")
-                                .font(.callout)
-                                .foregroundStyle(Color.patcoSurfaceText.opacity(0.72))
-                                .fixedSize(horizontal: false, vertical: true)
-
-                            Text("The widget shows upcoming scheduled trains. To show the scheduled times for one train, open Departure Details and turn on Show departure on Lock Screen.")
-                                .font(.caption)
-                                .foregroundStyle(Color.patcoSurfaceText.opacity(0.72))
-                                .fixedSize(horizontal: false, vertical: true)
-
-                        }
-                        .padding(14)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .patcoBrandedPanel()
-
-                        DisclosureGroup(isExpanded: $showsTrackingAccuracy) {
-                            Text("Trip tracking uses your phone's location and published schedules. GPS may be limited underground, so station progress and arrival times may be estimated or delayed. Always check station signs and train announcements, and confirm your stop before exiting.")
                                 .font(.callout)
                                 .foregroundStyle(Color.patcoSurfaceText.opacity(0.72))
                                 .padding(.top, 8)
-                        } label: {
-                            Label("Tracking accuracy", systemImage: "location.magnifyingglass")
-                                .font(.subheadline.weight(.bold))
-                                .frame(minHeight: 44, alignment: .leading)
-                        }
-                        .tint(Color.patcoAccent)
-                        .foregroundStyle(Color.patcoSurfaceText)
-                        .padding(14)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .patcoBrandedPanel()
-                        .accessibilityIdentifier("information.trackingAccuracy")
-
-                        VStack(alignment: .leading, spacing: 8) {
-                            Label("Siri shortcut", systemImage: "sparkles")
-                                .font(.subheadline.weight(.bold))
-                                .foregroundStyle(Color.patcoSurfaceText)
-
-                            Text("Create a personal shortcut in the Shortcuts app using the Get Next PATCO Trains action, then give it a phrase such as \"What are the next PATCO trains?\"")
-                                .font(.callout)
-                                .foregroundStyle(Color.patcoSurfaceText.opacity(0.72))
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .padding(14)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .patcoBrandedPanel()
-
-                        PATCOTextAlerts()
-
-                        VStack(alignment: .leading, spacing: 10) {
-                            Label("Schedule status", systemImage: "calendar")
-                                .font(.subheadline.weight(.bold))
-                                .foregroundStyle(Color.patcoAccent)
-
-                            Text("Published PATCO schedules, not live train arrivals.")
-                                .font(.callout)
-                                .foregroundStyle(Color.patcoSurfaceText.opacity(0.72))
-                                .lineSpacing(3)
-                                .fixedSize(horizontal: false, vertical: true)
-
-                                    scheduleMetadataHistoryRow(
-                                        title: scheduleFeedIsExpired ? "Schedule expired" : "Valid through",
-                                        value: scheduleFeedValidityDateText,
-                                        systemImage: scheduleFeedIsExpired
-                                            ? "calendar.badge.exclamationmark"
-                                            : "calendar.badge.checkmark"
-                                    )
-                            DisclosureGroup("Schedule details") {
-                                VStack(alignment: .leading, spacing: 8) {
-                                    scheduleMetadataHistoryRow(
-                                        title: "Active feed version",
-                                        value: ScheduleVersionText.formatted(scheduleFeedVersion),
-                                        systemImage: "number.circle"
-                                    )
-                                    scheduleMetadataHistoryRow(
-                                        title: "Bundled feed version",
-                                        value: ScheduleVersionText.bundled,
-                                        systemImage: "shippingbox"
-                                    )
-                                    scheduleMetadataHistoryRow(
-                                        title: "Last checked",
-                                        value: scheduleFeedCheckText,
-                                        systemImage: "clock.arrow.circlepath"
-                                    )
-                                }
+                            } label: {
+                                Label("Travel, accessibility & safety", systemImage: "exclamationmark.shield")
                             }
                             .tint(Color.patcoAccent)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityIdentifier("information.travelSafety")
 
-                            Button {
-                                Task {
-                                    isReloadingSchedule = true
-                                    scheduleReloadMessage = nil
-                                    scheduleReloadStage = .checkingSource
-                                    scheduleReloadMessage = await onReloadSchedule { stage in
-                                        scheduleReloadStage = stage
-                                    }
-                                    scheduleReloadStage = nil
-                                    isReloadingSchedule = false
-                                }
+                            PATCOSectionRule()
+
+                            DisclosureGroup(isExpanded: $showsTrackingAccuracy) {
+                                Text("Trip tracking uses your phone's location and published schedules. GPS may be limited underground, so station progress and arrival times may be estimated or delayed. Always check station signs and train announcements, and confirm your stop before exiting.")
+                                    .font(.callout)
+                                    .foregroundStyle(Color.patcoSurfaceText.opacity(0.72))
+                                    .padding(.top, 8)
                             } label: {
-                                HStack(spacing: 8) {
-                                    if isReloadingSchedule {
-                                        ProgressView()
-                                            .controlSize(.small)
-                                            .tint(Color.patcoSurfaceText)
-                                        Text(scheduleReloadStage?.rawValue ?? "Refreshing schedule...")
-                                            .lineLimit(1)
-                                            .minimumScaleFactor(0.72)
-                                    } else {
-                                        Image(systemName: "arrow.triangle.2.circlepath")
-                                        Text("Refresh schedule")
-                                    }
-                                }
+                                Label("Tracking accuracy", systemImage: "location.magnifyingglass")
                             }
-                            .buttonStyle(PATCOPrimaryButtonStyle())
-                            .disabled(isReloadingSchedule)
+                            .tint(Color.patcoAccent)
+                            .accessibilityIdentifier("information.trackingAccuracy")
+                        }
+                        .padding(.horizontal, 14)
+                        .disclosureGroupStyle(PATCODisclosureStyle())
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .patcoBrandedPanel()
 
-                            if let scheduleReloadMessage {
-                                Label(
-                                    scheduleReloadMessage,
-                                    systemImage: scheduleReloadMessage.hasPrefix("Unable")
-                                        ? "exclamationmark.circle.fill"
-                                        : "checkmark.circle.fill"
-                                )
-                                .font(.footnote.weight(.medium))
-                                .foregroundStyle(
-                                    scheduleReloadMessage.hasPrefix("Unable")
-                                        ? Color.patcoAccent
-                                        : Color.patcoSurfaceText.opacity(0.72)
-                                )
-                            }
+                        Text("App information")
+                            .patcoSectionHeading()
+                        VStack(alignment: .leading, spacing: 10) {
+                            Label("Schedule status", systemImage: "calendar")
+                                .patcoMenuTitle()
+
+                            scheduleChecks
                         }
                         .padding(14)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .patcoBrandedPanel()
-
-                        Text("Privacy & app information")
-                            .font(.headline)
-                            .foregroundStyle(Color.patcoGold)
-                            .padding(.horizontal, 24)
-                            .accessibilityAddTraits(.isHeader)
-
-                        DisclosureGroup(isExpanded: $showsTravelSafety) {
-                            VStack(alignment: .leading, spacing: 12) {
-                                Text("Schedules, arrival estimates, travel times, and predictions about which trains you can make may be inaccurate, delayed, or unavailable. Estimates are not guarantees. Check official PATCO schedules, service alerts, and station announcements before traveling.")
-                                Text("Station accessibility information does not confirm current elevator availability. Verify accessibility arrangements with PATCO. Do not interact with the app while driving.")
-                            }
-                            .font(.callout)
-                            .foregroundStyle(Color.patcoSurfaceText.opacity(0.72))
-                            .padding(.top, 8)
-                        } label: {
-                            Label("Travel, accessibility & safety", systemImage: "exclamationmark.shield")
-                                .font(.subheadline.weight(.bold))
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(minHeight: 44, alignment: .leading)
-                        }
-                        .tint(Color.patcoAccent)
-                        .foregroundStyle(Color.patcoSurfaceText)
-                        .padding(14)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .patcoBrandedPanel()
-                        .accessibilityIdentifier("information.travelSafety")
 
                         VStack(alignment: .leading, spacing: 10) {
                             Label("Privacy", systemImage: "hand.raised.fill")
-                                .font(.subheadline.weight(.bold))
-                                .foregroundStyle(Color.patcoSurfaceText)
+                                .patcoMenuTitle()
 
                             NavigationLink {
                                 PrivacyPolicyView()
                             } label: {
-                                Label("Read privacy policy", systemImage: "doc.text")
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(Color.patcoAccent)
+                                Label("Privacy Policy", systemImage: "doc.text")
+                                    .patcoMenuTitle()
                             }
                             .buttonStyle(.plain)
                         }
@@ -626,8 +584,7 @@ struct AboutView: View {
 
                         VStack(alignment: .leading, spacing: 10) {
                             Label("Open source software", systemImage: "shippingbox.fill")
-                                .font(.subheadline.weight(.bold))
-                                .foregroundStyle(Color.patcoSurfaceText)
+                                .patcoMenuTitle()
 
                             VStack(alignment: .leading, spacing: 3) {
                                 Text("ZIPFoundation 0.9.20")
@@ -635,16 +592,14 @@ struct AboutView: View {
                                     .foregroundStyle(Color.patcoSurfaceText)
 
                                 Text("Copyright © 2017–2025 Thomas Zoechling")
-                                    .font(.footnote)
-                                    .foregroundStyle(Color.patcoSurfaceText.opacity(0.66))
+                                    .patcoMenuDescription()
                             }
 
                             NavigationLink {
                                 OpenSourceLicenseView()
                             } label: {
                                 Label("View MIT license", systemImage: "doc.text")
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(Color.patcoAccent)
+                                    .patcoMenuTitle()
                             }
                         }
                         .padding(14)
@@ -659,6 +614,9 @@ struct AboutView: View {
                 }
             }
             .navigationTitle("Information")
+            .toolbar {
+                ToolbarItem(placement: .principal) { informationTitle }
+            }
             .modifier(PATCOBrandedTabSurface())
         }
         .foregroundStyle(Color.patcoSurfaceText)
@@ -672,6 +630,10 @@ struct AboutView: View {
                 Text("Current: \(versionText)")
                     .accessibilityIdentifier("diagnostics.currentVersion")
                 Text("Built: \(buildTimestampText)")
+            }
+            PATCOBrandedSection("Regular timetable") {
+                Text("Active feed version: \(ScheduleVersionText.formatted(scheduleFeedVersion))")
+                Text("Bundled feed version: \(ScheduleVersionText.bundled)")
             }
             PATCOBrandedSection("Upgrade policy") {
                 if let rule = upgradePolicy.configuredRule {
@@ -741,30 +703,113 @@ struct AboutView: View {
             .month(.defaultDigits).day(.defaultDigits).year())
     }
 
-    private var scheduleFeedCheckText: String {
-        guard let scheduleFeedLastCheckedAt else {
-            return "Using the schedule included with the app"
+    private var scheduleChecks: some View {
+        TimelineView(.everyMinute) { context in
+            let now = Date()
+            let calendar = PATCOClock.calendar
+            let regularFresh = scheduleFeedLastCheckedAt.map {
+                calendar.isDate($0, inSameDayAs: now) && $0 <= now
+            } ?? false
+            let regularVerified = regularFresh && !regularCheckFailed && !regularUnavailable && !scheduleFeedIsExpired
+            let specialTime = specialDay?.lastSuccessAt
+            let specialVerified = specialDay?.failed == false &&
+                (specialTime ?? .distantPast) > (failedSpecialAttempt ?? .distantPast) &&
+                SpecialScheduleRefreshPolicy.isRecent(specialTime, now: now,
+                    interval: SpecialScheduleRefreshPolicy.todayAppInterval)
+
+            VStack(alignment: .leading, spacing: 8) {
+                checkStatus("Regular timetable", last: scheduleFeedLastCheckedAt,
+                            verified: regularVerified, checking: scheduleReloadStage != nil,
+                            failed: regularCheckFailed || regularUnavailable) {
+                    scheduleReloadStage = .checkingSource
+                    Task {
+                        let message = await onReloadSchedule { scheduleReloadStage = $0 }
+                        regularUnavailable = message.hasPrefix("Unable")
+                        scheduleReloadStage = nil
+                    }
+                }
+
+                PATCOSectionRule()
+                checkStatus("Special schedules", last: specialTime, verified: specialVerified,
+                            checking: checkingSpecials, failed: specialDay?.failed == true ||
+                                (failedSpecialAttempt ?? .distantPast) > (specialTime ?? .distantPast)) {
+                    checkingSpecials = true
+                    Task {
+                        let date = Date()
+                        let result = await SharedSpecialScheduleCache.refreshIfNeeded(
+                            from: date, calendar: calendar, force: true,
+                            refreshInterval: SpecialScheduleRefreshPolicy.todayAppInterval)
+                        failedSpecialAttempt = result.selectedDateFailed ? date : nil
+                        await loadSpecialDay()
+                        checkingSpecials = false
+                        onSpecialSchedulesChecked()
+                    }
+                }
+
+                PATCOSectionRule()
+                Group {
+                    if scheduleFeedEndDate == nil {
+                        Text("Regular timetable validity date unavailable")
+                    } else if scheduleFeedIsExpired {
+                        Label("Regular timetable expired on \(scheduleFeedValidityDateText)", systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(Color.patcoWine)
+                    } else {
+                        Text("Regular timetable valid through \(scheduleFeedValidityDateText)")
+                    }
+                }
+                .patcoMenuDescription()
+                .accessibilityIdentifier("information.scheduleValidity")
+            }
+            .task(id: context.date) {
+                if !checkingSpecials { await loadSpecialDay() }
+            }
         }
-        return scheduleFeedLastCheckedAt.formatted(.dateTime.month(.defaultDigits).day(.defaultDigits).year().hour().minute())
     }
 
-    private func scheduleMetadataHistoryRow(title: String, value: String, systemImage: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: systemImage)
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(Color.patcoSurfaceText.opacity(0.58))
-                .frame(width: 18)
+    private func loadSpecialDay() async {
+        let day = await SharedStorageExecutor.run {
+            SharedSpecialScheduleCache.snapshot().days[SpecialScheduleSnapshot.key(Date())]
+        }
+        guard !Task.isCancelled else { return }
+        specialDay = day
+    }
 
-            Text(title)
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(Color.patcoSurfaceText.opacity(0.72))
-
-            Spacer(minLength: 8)
-
-            Text(value)
-                .font(.footnote.monospacedDigit())
-                .foregroundStyle(Color.patcoSurfaceText.opacity(0.62))
-                .multilineTextAlignment(.trailing)
+    private func checkStatus(_ title: String, last: Date?, verified: Bool, checking: Bool,
+                             failed: Bool, refresh: @escaping () -> Void) -> some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).patcoMenuTitle()
+                if checking {
+                    Text("Checking…").patcoMenuDescription()
+                } else if verified, let last {
+                    Text("Last checked at \(last.formatted(date: .omitted, time: .shortened))")
+                        .patcoMenuDescription()
+                } else {
+                    if failed {
+                        Text("Couldn’t check for updates")
+                            .font(.footnote)
+                            .foregroundStyle(Color.patcoWine)
+                    } else {
+                        Text("Not verified").patcoMenuDescription()
+                    }
+                    if let last {
+                        Text("Last successful check: \(last.formatted(date: .abbreviated, time: .shortened))")
+                            .patcoMenuDescription()
+                    }
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 0)
+            Button(action: refresh) {
+                PATCORefreshIcon(busy: checking)
+                .foregroundStyle(Color.patcoSurfaceText.opacity(0.7))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(checking)
+            .accessibilityLabel("Refresh \(title.lowercased())")
         }
     }
 
@@ -793,25 +838,20 @@ struct AboutView: View {
 
     private func diagnosticsHeading(_ title: String) -> some View {
         Text(title)
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(Color.patcoSurfaceText.opacity(0.62))
+            .font(.headline)
+            .foregroundStyle(Color.patcoCharcoal)
             .accessibilityAddTraits(.isHeader)
     }
 
     private func diagnosticsRow(_ title: String, systemImage: String) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: systemImage)
-                .frame(width: 24)
-            Text(title)
+        HStack(spacing: 10) {
+            Label(title, systemImage: systemImage)
+                .patcoMenuTitle()
                 .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 8)
-            Image(systemName: "chevron.right")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(Color.patcoSurfaceText.opacity(0.50))
+            Spacer(minLength: 0)
+            PATCOMenuIndicator(symbol: "chevron.right")
         }
-        .font(.subheadline.weight(.semibold))
-        .foregroundStyle(Color.patcoAccent)
-        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
         .contentShape(Rectangle())
     }
 
@@ -840,30 +880,8 @@ struct AboutView: View {
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            HStack(spacing: 12) {
-                Image(systemName: systemImage)
-                    .font(.headline)
-                    .foregroundStyle(Color.patcoCharcoal)
-                    .frame(width: 34, height: 34)
-                    .background(Color.patcoGold, in: Circle())
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.subheadline.weight(.bold))
-
-                    Text(subtitle)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(Color.patcoSurfaceText.opacity(0.58))
-                }
-
-                Spacer()
-
-                Image(systemName: opensExternally ? "arrow.up.right.square" : "chevron.right")
-                    .font(.footnote.weight(.bold))
-                    .foregroundStyle(Color.patcoSurfaceText.opacity(0.50))
-            }
-            .foregroundStyle(Color.patcoSurfaceText)
-            .padding(14)
-            .background(.white, in: RoundedRectangle(cornerRadius: 8))
+            PATCOMenuRow(title: title, icon: systemImage, subtitle: subtitle,
+                         opensExternally: opensExternally)
         }
         .buttonStyle(.plain)
     }
@@ -964,7 +982,7 @@ private struct BluetoothLearningView: View {
     var body: some View {
         List {
             if let snapshot, let file, let report {
-                Section {
+                PATCOBrandedSection {
                     Text("Built-in fingerprints: \(BluetoothStationEvidence.candidates.count)")
                     Text("Learned fingerprints: \(snapshot.fingerprintCount)")
                     Text("Discovery signals: \(report.discovery.candidates.count)")
@@ -972,10 +990,10 @@ private struct BluetoothLearningView: View {
                     ShareLink(item: file, preview: SharePreview("Bluetooth station fingerprints")) {
                         Label("Export fingerprints", systemImage: "square.and.arrow.up")
                     }
-                } footer: {
+                } header: { Text("Summary") } footer: {
                     Text("Includes learning activity, signal hashes, stations, directions, qualifying trip counts, last qualifying dates and conflicts. No trip IDs, device IDs or coordinates.")
                 }
-                Section("Franklin Square · Eastbound") {
+                PATCOBrandedSection("Franklin Square · Eastbound") {
                     if let row = report.discovery.builtInReliability.first(where: {
                         $0.station == "Franklin Square" && $0.direction == "eastbound"
                     }) {
@@ -989,7 +1007,7 @@ private struct BluetoothLearningView: View {
                         Text("No detailed diagnostic counters for this stop.")
                     }
                 }
-                Section("Bluetooth activity") {
+                PATCOBrandedSection("Bluetooth activity") {
                     if !report.activityEnabled {
                         Text("Recording is off. Enable Bluetooth station activity in Diagnostics before your next trip. Learning works with recording off.")
                     }
@@ -1001,7 +1019,7 @@ private struct BluetoothLearningView: View {
                         }
                     }
                 }
-                Section("Discovery · Last 30 days") {
+                PATCOBrandedSection("Discovery · Last 30 days") {
                     Text("Two independent trips between the same confirmed stops can establish trust for that direction. Sightings alone do not count.").font(.footnote)
                     ForEach(report.discovery.candidates, id: \.sha256Base64) { candidate in
                         DisclosureGroup("\(candidate.sha256Base64.prefix(10)) · \(candidate.status)") {
@@ -1021,7 +1039,7 @@ private struct BluetoothLearningView: View {
                         }
                     }
                 }
-                Section("Built-in fingerprints by station") {
+                PATCOBrandedSection("Built-in fingerprints by station") {
                     ForEach(BluetoothStationEvidence.westboundUnderground, id: \.self) { name in
                         DisclosureGroup("\(name) · \(report.builtInCounts[name] ?? 0)") {
                             ForEach(report.discovery.builtInReliability.indices, id: \.self) { index in
@@ -1033,23 +1051,31 @@ private struct BluetoothLearningView: View {
                         }
                     }
                 }
-                ForEach(snapshot.signals.indices, id: \.self) { index in
-                    let signal = snapshot.signals[index]
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("\(signal.station) · \(signal.direction.capitalized)").font(.headline)
-                        Text("\(signal.status) · \(signal.qualifyingTrips) qualifying trips")
-                        if let date = signal.lastQualifyingTrip {
-                            Text("Last qualifying trip: \(date.formatted())")
+                if !snapshot.signals.isEmpty {
+                    PATCOBrandedSection("Learned signals") {
+                        ForEach(snapshot.signals.indices, id: \.self) { index in
+                            let signal = snapshot.signals[index]
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("\(signal.station) · \(signal.direction.capitalized)").font(.headline)
+                                Text("\(signal.status) · \(signal.qualifyingTrips) qualifying trips")
+                                if let date = signal.lastQualifyingTrip {
+                                    Text("Last qualifying trip: \(date.formatted())")
+                                }
+                                Text(String(signal.sha256Base64.prefix(12))).font(.caption.monospaced())
+                            }
                         }
-                        Text(String(signal.sha256Base64.prefix(12))).font(.caption.monospaced())
                     }
                 }
             } else {
-                Text("Could not read saved fingerprints. No data was changed.")
+                PATCOBrandedSection {
+                    Text("Could not read saved fingerprints. No data was changed.")
+                }
             }
         }
         .navigationTitle("Bluetooth Station Learning")
         .navigationBarTitleDisplayMode(.inline)
+        .scrollContentBackground(.hidden)
+        .modifier(PATCOBrandedTabSurface())
         .onAppear(perform: reload)
         .refreshable { reload() }
     }
@@ -2164,7 +2190,7 @@ private struct WidgetDiagnosticsView: View {
                             InstalledWidgets.reload()
                         }
                 } header: {
-                    Text("Widget settings").foregroundStyle(Color.patcoGold).textCase(nil)
+                    Text("Widget settings").foregroundStyle(.white).textCase(nil)
                 } footer: {
                     Text("Use your location so widgets can show which trains you can make. May increase battery use.").foregroundStyle(.white)
                 }
@@ -2241,7 +2267,7 @@ private struct WidgetDiagnosticsView: View {
                     loading = true
                     reloadID = UUID()
                 } label: {
-                    Image(systemName: "arrow.clockwise")
+                    PATCORefreshIcon(busy: loading)
                 }
                 .disabled(loading)
                 .buttonStyle(PATCOToolbarButtonStyle())

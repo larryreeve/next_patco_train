@@ -18,9 +18,13 @@ struct TripJourneySummary: View {
     let presentation: TripDetailPresentation
     let didCompleteTrip: Bool
     let catchStatusAt: (Date) -> TrainCatchStatus?
+    var hasRoutedEstimate: ((Date) -> Bool)?
+    var onEditBuffer: (() -> Void)?
+    var onRetryTravel: (() -> Void)?
     var nextDeparture: Departure? = nil
     var onViewNextDeparture: () -> Void = {}
-    var onChangeDeparture: () -> Void = {}
+    var onChangeTrain: (() -> Void)?
+    var changingTracking = false
     private var departure: Departure { presentation.departure }
 
     var body: some View {
@@ -39,32 +43,48 @@ struct TripJourneySummary: View {
                 let waiting = presentation.isWaitingForDeparture(at: now)
                 let estimate = waiting ? nil : presentation.destinationEstimate(at: now)
                 let mismatch = presentation.hasDepartureMismatch(at: now)
+                let locationStatus = presentation.stationListLocationStatus(at: now)
                 let upcoming = now < departure.departureDate
                 let completed = didCompleteTrip || (presentation.hasTripProgress && presentation.session?.completed == true)
                 let advice = presentation.travelAdvice(at: now, catchStatus: upcoming ? catchStatusAt(now) : nil)
-                let journey = upcoming && !completed ? journeyStrip(advice: advice) : nil
+                let routed = upcoming && hasRoutedEstimate?(now) == true
+                let journey = upcoming && !completed ? journeyStrip(advice: advice, routed: routed) : nil
                 VStack(alignment: .leading, spacing: 12) {
-                    if mismatch {
-                        Label("You may be on a different train.", systemImage: "exclamationmark.triangle")
-                            .font(.subheadline.weight(.medium))
+                    if waiting && !completed {
+                        Label("Waiting for departure", systemImage: "clock")
+                            .font(.title2.bold())
                             .fixedSize(horizontal: false, vertical: true)
-                        Button(action: onChangeDeparture) {
-                            Label("Change departure", systemImage: "arrow.left.arrow.right")
+                            .accessibilityAddTraits(.isHeader)
+                            .accessibilityIdentifier("trip.waitingForDeparture")
+                    } else if !completed, let stop = presentation.nextStop(at: now),
+                              let label = presentation.nextStopSummaryLabel(at: now) {
+                        Text("\(label): \(stop.station.name)")
+                            .font(.title2.bold())
+                            .accessibilityAddTraits(.isHeader)
+                            .accessibilityIdentifier("trip.nextStop")
+                        Text(presentation.stopCountTitle(at: now)).font(.headline)
+                        if locationStatus == nil {
+                            Text(label == "Next stop" ? "Based on recent location" : "Progress estimated")
+                                .patcoMenuDescription()
+                                .accessibilityIdentifier("trip.progress.basis")
                         }
-                        .accessibilityIdentifier("trip.changeDeparture")
+                    }
+                    if !completed, let status = locationStatus {
+                        Label(status, systemImage: "location.slash")
+                            .patcoMenuDescription()
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("trip.arrival.locationStatus")
+                    }
+                    if mismatch && !completed {
+                        mismatchWarning
                     }
                     if let day = presentation.departureDayText(at: now) {
                         Text(day)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
-                    if waiting && !completed {
-                        Label("Waiting for departure", systemImage: "clock")
-                            .font(.subheadline.weight(.semibold))
-                            .accessibilityIdentifier("trip.waitingForDeparture")
-                    }
                     if upcoming, journey == nil {
-                        detailDepartureStatus(advice)
+                        detailDepartureStatus(advice, routed: routed)
                     }
                     if completed {
                         Label("Arrived at \(departure.destination.name)", systemImage: "checkmark.circle.fill")
@@ -92,17 +112,11 @@ struct TripJourneySummary: View {
                                 adjustmentText: mismatch ? nil : estimate.map {
                                     let minutes = $0.delayMinutes(scheduled: departure.arrivalDate)
                                     if minutes == 0 { return "On time" }
-                                    if minutes < 0 { return "\(-minutes) min earlier than scheduled" }
+                                    if minutes < 0 { return "\(TrainCatchStatus.formattedDuration(minutes: -minutes)) earlier than scheduled" }
+                                    if minutes >= 60 { return "About \(TrainCatchStatus.formattedDuration(minutes: minutes)) later than scheduled" }
                                     return minutes == 1 ? "About 1 minute later than scheduled" : "About \(minutes) minutes later than scheduled"
                                 }
                             )
-                            if let status = presentation.stationListLocationStatus(at: now) {
-                                Label(status, systemImage: "location.slash")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .accessibilityIdentifier("trip.arrival.locationStatus")
-                            }
                             }
 
                         }
@@ -112,28 +126,7 @@ struct TripJourneySummary: View {
                        nextDeparture.departureDate > departure.departureDate,
                        !nextDeparture.isRemovedBySpecialSchedule {
                         Divider()
-                        Button(action: onViewNextDeparture) {
-                            HStack(spacing: 12) {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Label("Next train", systemImage: "tram.fill")
-                                        .font(.subheadline.weight(.semibold))
-                                    Text("\(PATCOClock.timeText(nextDeparture.departureDate, relativeTo: departure.departureDate)) → \(PATCOClock.timeText(nextDeparture.arrivalDate, relativeTo: departure.departureDate))")
-                                        .font(.subheadline.monospacedDigit())
-                                let difference = Int((nextDeparture.arrivalDate.timeIntervalSince(departure.arrivalDate) / 60).rounded())
-                                Text(difference == 0 ? "Same arrival time" : "Arrives \(abs(difference)) min \(difference > 0 ? "later" : "earlier")")
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                                }
-                                Spacer(minLength: 0)
-                                Image(systemName: "chevron.right").font(.caption.weight(.semibold))
-                            }
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityElement(children: .combine)
-                        .accessibilityIdentifier("trip.nextTrain.comparison")
+                        nextTrainComparison(nextDeparture)
                     }
                 }
             }
@@ -141,10 +134,70 @@ struct TripJourneySummary: View {
         .padding(.vertical, 8)
     }
 
+    private func nextTrainComparison(_ next: Departure) -> some View {
+        let start = PATCOClock.timeText(next.departureDate, relativeTo: departure.departureDate)
+        let end = PATCOClock.timeText(next.arrivalDate, relativeTo: departure.departureDate)
+        let difference = Int((next.arrivalDate.timeIntervalSince(departure.arrivalDate) / 60).rounded())
+        let comparison = difference == 0 ? "Same arrival time" :
+            "Arrives \(TrainCatchStatus.formattedDuration(minutes: abs(difference))) \(difference > 0 ? "later" : "earlier")"
+        return Button(action: onViewNextDeparture) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Label("Next train", systemImage: "tram.fill").patcoMenuTitle()
+                    ViewThatFits(in: .horizontal) {
+                        if !dynamicTypeSize.isAccessibilitySize {
+                            Text("\(start) → \(end)").fixedSize()
+                        }
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Departs \(start)")
+                            Text("Arrives \(end)")
+                        }
+                    }
+                    .font(.subheadline.monospacedDigit())
+                    Text(comparison).patcoMenuDescription()
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                PATCOMenuIndicator(symbol: "chevron.right")
+            }
+            .frame(minHeight: 54)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Next train, departs \(start), arrives \(end). \(comparison)")
+        .accessibilityHint("Opens a preview without changing tracking")
+        .accessibilityIdentifier("trip.nextTrain.comparison")
+    }
+
+    private var mismatchWarning: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label {
+                Text("You may be on a different train.").font(.headline)
+            } icon: {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            }
+            .accessibilityIdentifier("trip.mismatch.warning")
+            Text("A stop was detected earlier than expected for this train.")
+                .font(.subheadline)
+            Text("Stop tracking this train, then select the correct departure.")
+                .font(.subheadline)
+            if let onChangeTrain {
+                Button("Change train", action: onChangeTrain)
+                    .buttonStyle(.bordered)
+                    .tint(Color.patcoWine)
+                    .disabled(changingTracking)
+                    .accessibilityIdentifier("trip.mismatch.changeTrain")
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(Color.patcoGold.opacity(0.22), in: RoundedRectangle(cornerRadius: 8))
+    }
+
     private var tripDirectionSummary: some View {
         Text("\(departure.directionLabel) · \(presentation.rideTimeText) ride")
-            .font(.subheadline)
-            .foregroundStyle(Color.patcoSurfaceText.opacity(0.7))
+            .patcoMenuDescription()
             .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -153,7 +206,7 @@ struct TripJourneySummary: View {
             arrivalRow(title: isDeparture ? "Scheduled departure" : "Scheduled arrival",
                        value: value, emphasized: false)
             if let adjustment {
-                Text(adjustment).font(.caption).foregroundStyle(.secondary)
+                Text(adjustment).patcoMenuDescription()
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -201,14 +254,14 @@ struct TripJourneySummary: View {
             Text(value)
                 .font(.title3.weight(.semibold))
                 .monospacedDigit()
-                .foregroundStyle(emphasized ? Color.patcoAccent : Color.patcoSurfaceText)
+                .foregroundStyle(emphasized ? Color.patcoAccent : Color.patcoWine)
                 .fixedSize(horizontal: true, vertical: true)
         }
         .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder
-    private func detailDepartureStatus(_ advice: TripDetailPresentation.TravelAdvice) -> some View {
+    private func detailDepartureStatus(_ advice: TripDetailPresentation.TravelAdvice, routed: Bool) -> some View {
         switch advice {
         case .hidden:
             EmptyView()
@@ -219,24 +272,28 @@ struct TripJourneySummary: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            if let onRetryTravel, PATCOClock.calendar.isDateInToday(departure.departureDate) {
+                Button("Update travel time", action: onRetryTravel).foregroundStyle(Color.patcoWine).frame(minHeight: 44)
+            }
         case .available(let status):
-            travelDetails(catchStatus: status)
+            travelDetails(catchStatus: status, routed: routed)
         }
     }
 
-    private func journeyStrip(advice: TripDetailPresentation.TravelAdvice) -> AnyView? {
+    private func journeyStrip(advice: TripDetailPresentation.TravelAdvice, routed: Bool) -> AnyView? {
         guard case let .available(status) = advice,
               let deadlines = status.departureDeadlineTimes(for: departure),
               let travel = status.stationArrivalSummary(at: departure.origin.name) else { return nil }
         let walking = travel.mode == .walking
         let allowance = SharedRouteStationTime.minutes(for: departure, driving: !walking)
         return AnyView(VStack(alignment: .leading, spacing: 0) {
-            journeyStep("Leave by", time: deadlines.leaveBy,
+            journeyStep(routed ? "Leave by" : "Aim to leave by", time: deadlines.leaveBy,
                         icon: walking ? "figure.walk" : "car.fill",
-                        detail: "\(status.travelMinutes) min \(walking ? "walk" : "drive")", emphasized: true)
+                        detail: travelText(status, walking: walking, routed: routed), emphasized: true)
                 .accessibilityIdentifier("trip.leaveBy")
             journeyStep("At \(departure.origin.name) by", time: deadlines.stationBy, icon: "circle.fill",
-                        detail: allowance == 0 ? "No extra time at station" : "\(allowance) min at station")
+                        detail: allowance == 0 ? "No extra time at station" : "\(allowance) min at station",
+                        editStationTime: onEditBuffer)
                 .accessibilityIdentifier("trip.stationArrivalDeadline")
             journeyStep("Scheduled departure", time: presentation.departureTimeText,
                         icon: "tram.fill", detail: "\(presentation.rideTimeText) ride",
@@ -248,17 +305,35 @@ struct TripJourneySummary: View {
     }
 
     private func journeyStep(_ title: String, time: String, icon: String, detail: String? = nil,
-                             emphasized: Bool = false, adjustment: String? = nil) -> some View {
+                             emphasized: Bool = false, adjustment: String? = nil,
+                             editStationTime: (() -> Void)? = nil) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: icon)
-                .font(.system(size: 12, weight: .semibold))
-                .frame(width: 22, height: 26)
+                .font(.subheadline.weight(.semibold))
+                .frame(minWidth: 22, minHeight: 26)
                 .foregroundStyle(Color.patcoAccent)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 arrivalRow(title: title, value: time, emphasized: emphasized)
-                if let adjustment { Text(adjustment).font(.caption).foregroundStyle(Color.patcoAccent) }
-                if let detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
+                if let adjustment { Text(adjustment).font(.footnote).foregroundStyle(Color.patcoAccent) }
+                if let detail, let editStationTime {
+                    Button(action: editStationTime) {
+                        HStack(spacing: 8) {
+                            Text(detail).patcoMenuDescription()
+                            Text("Edit")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Color.patcoWine)
+                                .fixedSize()
+                        }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Edit time at station")
+                    .accessibilityValue(detail)
+                } else if let detail {
+                    Text(detail).patcoMenuDescription()
+                }
             }
             .padding(.bottom, detail == nil ? 0 : 12)
         }
@@ -270,14 +345,21 @@ struct TripJourneySummary: View {
                     .padding(.top, 25)
             }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: editStationTime == nil ? .combine : .contain)
+    }
+
+    private func travelText(_ status: TrainCatchStatus, walking: Bool, routed: Bool) -> String {
+        let duration = "\(status.formattedTravelTime) \(walking ? "walk" : "drive")"
+        if routed { return duration }
+        let basis = hasRoutedEstimate == nil ? "may use straight-line distance" : "based on distance"
+        return "Approx. \(duration) · \(basis)"
     }
 
     @ViewBuilder
-    private func travelDetails(catchStatus: TrainCatchStatus) -> some View {
+    private func travelDetails(catchStatus: TrainCatchStatus, routed: Bool) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             if let deadlines = catchStatus.departureDeadlineTimes(for: departure) {
-                arrivalRow(title: "Leave by", value: deadlines.leaveBy, emphasized: true)
+                arrivalRow(title: routed ? "Leave by" : "Aim to leave by", value: deadlines.leaveBy, emphasized: true)
                 arrivalRow(title: "At \(departure.origin.name) by", value: deadlines.stationBy, emphasized: false)
                     .accessibilityIdentifier("trip.stationArrivalDeadline")
             } else {
@@ -291,7 +373,7 @@ struct TripJourneySummary: View {
                 let allowance = catchStatus.departureDeadlineTimes(for: departure) == nil ? "" :
                     (minutes == 0 ? " · No extra time at station" : " · \(minutes) min at station")
                 Label(
-                    "\(catchStatus.travelMinutes) min \(arrivalSummary.mode == .walking ? "walk" : "drive")\(allowance)",
+                    travelText(catchStatus, walking: arrivalSummary.mode == .walking, routed: routed) + allowance,
                     systemImage: arrivalSummary.mode == .walking ? "figure.walk" : "car.fill"
                 )
                 .font(.subheadline)

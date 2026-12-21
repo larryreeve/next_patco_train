@@ -1,5 +1,21 @@
 # Operational Reference
 
+## Internal TestFlight deployment
+
+Sign in to Xcode for signing and upload. Configure ASC_KEY_ID, ASC_ISSUER_ID
+and ASC_KEY_PATH (absolute path to the private .p8 file) in the deployment
+environment for an App Store Connect team key with permission to manage
+internal TestFlight builds. Keep the key outside the repository.
+
+- Upload without running tests: `ruby Tools/deploy.rb 1.6.0 265` (substitute the intended version and unused build number).
+- Already uploaded: `ruby Tools/deploy.rb --resume 1.6.0 264` (use the actual uploaded version and number). This can assign the build but never uploads it again.
+
+The command polls every 30 seconds for up to 45 minutes. It allows 90 seconds
+after processing for automatic assignment before adding a missing build to
+NextPatcoTrain Internal Testers only. Success requires both group membership
+and active internal testing. Resolve any compliance or access issues in App
+Store Connect before resuming. External distribution is unchanged.
+
 ## Year-End 1.4 Release Gate
 
 Automated coverage in `YearBoundaryTests` verifies December 31, 2026 through
@@ -337,6 +353,16 @@ PATCO_VERIFY_LIVE_SCHEDULES=1 xcrun swift test --disable-swift-testing --filter 
 ```
 
 ## Bluetooth station survey
+
+For release checks, set `PATCO_BLUETOOTH_SURVEY_DIR` to the local folder
+containing the original bluetooth-survey-*.jsonl files for 1130, 1201,
+1202 and 1207 (13 files). The release runner inherits this variable.
+Without it, the optional replay is skipped and needs review. Keep the raw
+surveys outside the repository. To run just the replay with the variable set:
+
+```sh
+swift test --disable-swift-testing --filter BluetoothStationEvidenceTests.testReplaySuppliedSurveys
+```
 
 Information > enable Diagnostics by tapping the title five times > Bluetooth & cellular survey.
 Network monitoring begins only after Start survey; optional Bluetooth scanning also

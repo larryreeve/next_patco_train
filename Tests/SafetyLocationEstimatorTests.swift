@@ -53,7 +53,7 @@ final class SafetyLocationEstimatorTests: XCTestCase {
         estimator.reset()
         observe(fix(0, speed: 12, course: 279))
         XCTAssertEqual(read(0)?.detail, "Heading Westbound\nNext stop: 12/13th and Locust")
-        XCTAssertEqual(read(60)?.detail, "Between 12/13th & Locust and 9/10th & Locust\nTraveling Westbound")
+        XCTAssertEqual(read(60)?.detail, "Between 12/13th & Locust and 9/10th & Locust\nLast direction: Westbound")
     }
 
     func testMissingCourseRequiresProgressBeyondUncertainty() {
@@ -76,7 +76,7 @@ final class SafetyLocationEstimatorTests: XCTestCase {
         XCTAssertTrue(read(0)?.detail.contains("Next stop") == true)
         XCTAssertEqual(read(10)?.historical, true)
         XCTAssertFalse(read(10)?.detail.contains("Next stop") ?? true)
-        XCTAssertTrue(read(10)?.detail.hasSuffix("Traveling Eastbound") == true)
+        XCTAssertTrue(read(10)?.detail.hasSuffix("Last direction: Eastbound") == true)
     }
 
     func testDropoutsNeverExtendLocationOrRepeatNextStopAsHistory() {

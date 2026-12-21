@@ -5,10 +5,11 @@ struct SavedRouteShortcuts: View {
     let stations: [Station]
     let originId: String?
     let destinationId: String?
+    var showRouteAction = false
     let onSelect: (SavedRoute) -> Void
     @State private var showsManager = false
     @State private var editingRoute: SavedRoute?
-    @ScaledMetric(relativeTo: .subheadline) private var shortcutHeight = 44.0
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ScaledMetric(relativeTo: .subheadline) private var shortcutMaximumWidth = 140.0
 
     private var currentSavedRoute: SavedRoute? {
@@ -24,52 +25,53 @@ struct SavedRouteShortcuts: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            if availableRoutes.isEmpty {
+            if availableRoutes.isEmpty || showRouteAction {
                 currentRouteAction
                     .font(.subheadline)
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            } else {
-                ScrollView(.horizontal) {
-                    HStack(spacing: 8) {
-                        ForEach(availableRoutes) { route in
-                            let selected = route.matches(originId: originId, destinationId: destinationId)
-                            Button { onSelect(route) } label: {
-                                Label(route.name, systemImage: selected ? "bookmark.fill" : "bookmark")
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(selected ? Color.patcoGold : .white)
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
-                                    .frame(maxWidth: shortcutMaximumWidth, alignment: .leading)
-                                    .fixedSize(horizontal: true, vertical: false)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
-                                    .background(
-                                        selected ? Color.patcoGold.opacity(0.10) : Color.white.opacity(0.04),
-                                        in: RoundedRectangle(cornerRadius: 8)
-                                    )
-                                    .overlay {
-                                        RoundedRectangle(cornerRadius: 8)
-                                            .strokeBorder(selected ? Color.patcoGold : Color.white.opacity(0.35), lineWidth: 1)
-                                    }
-                                    .frame(minHeight: 44)
-                                    .contentShape(Rectangle())
+                    .frame(minHeight: 44)
+                manageRoutesButton
+            } else if dynamicTypeSize.isAccessibilitySize {
+                Menu {
+                    ForEach(availableRoutes) { route in
+                        Button {
+                            onSelect(route)
+                        } label: {
+                            if route.matches(originId: originId, destinationId: destinationId) {
+                                Label(route.name, systemImage: "checkmark")
+                            } else {
+                                Text(route.name)
                             }
-                            .accessibilityLabel("\(route.name), \(stationName(route.originId)) to \(stationName(route.destinationId))")
-                            .accessibilityAddTraits(selected ? .isSelected : [])
-                            .help("\(route.name): \(stationName(route.originId)) to \(stationName(route.destinationId))")
                         }
+                        .accessibilityLabel("\(route.name), \(stationName(route.originId)) to \(stationName(route.destinationId))")
+                    }
+                } label: {
+                    Label("Saved routes", systemImage: "bookmark")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minHeight: 44)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                manageRoutesButton
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        shortcutButtons
+                        manageRoutesButton
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+                    HStack(spacing: 8) {
+                        ScrollView(.horizontal) {
+                            HStack(spacing: 8) { shortcutButtons }
+                        }
+                        .scrollIndicators(.hidden)
+                        .fixedSize(horizontal: false, vertical: true)
                         manageRoutesButton
                     }
                 }
-                .scrollIndicators(.hidden)
-                .frame(height: shortcutHeight)
-            }
-            if availableRoutes.isEmpty {
-                manageRoutesButton
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .buttonStyle(.plain)
-        .foregroundStyle(.white)
+        .foregroundStyle(Color.patcoWine)
         #if DEBUG && targetEnvironment(simulator)
         .task {
             if ProcessInfo.processInfo.arguments.contains("-previewSavedRoutes") {
@@ -83,6 +85,29 @@ struct SavedRouteShortcuts: View {
         }
         .sheet(item: $editingRoute) { route in
             SavedRouteEditor(route: route, store: store, stations: stations)
+        }
+    }
+
+    private var shortcutButtons: some View {
+        ForEach(availableRoutes) { route in
+            let selected = route.matches(originId: originId, destinationId: destinationId)
+            Button { onSelect(route) } label: {
+                Label(route.name, systemImage: selected ? "bookmark.fill" : "bookmark")
+                    .font(.subheadline.weight(selected ? .semibold : .medium))
+                    .foregroundStyle(selected ? Color.white : Color.patcoCharcoal)
+                    .lineLimit(nil)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : shortcutMaximumWidth,
+                           alignment: .leading)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(selected ? Color.patcoWine : Color.white, in: RoundedRectangle(cornerRadius: 8))
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("\(route.name), \(stationName(route.originId)) to \(stationName(route.destinationId))")
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .help("\(route.name): \(stationName(route.originId)) to \(stationName(route.destinationId))")
         }
     }
 
@@ -107,6 +132,8 @@ struct SavedRouteShortcuts: View {
         } label: {
             Label(currentSavedRoute.map { "Edit \($0.name) route" } ?? "Save route",
                   systemImage: currentSavedRoute == nil ? "bookmark" : "pencil")
+                .lineLimit(nil)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
         }
@@ -133,9 +160,9 @@ private struct SavedRoutesManager: View {
             List {
                 PATCOBrandedSection {
                     if store.routes.isEmpty {
-                        Text("No saved routes").foregroundStyle(.secondary)
+                        Text("No saved routes").patcoMenuDescription()
                         Button(action: addRoute) {
-                            Label("Add Route", systemImage: "plus")
+                            Label("Add route", systemImage: "plus").patcoMenuTitle()
                         }
                         .disabled(stations.count < 2)
                     }
@@ -192,8 +219,8 @@ private struct SavedRoutesManager: View {
                     ToolbarItemGroup(placement: .topBarTrailing) {
                         Button(action: addRoute) { Image(systemName: "plus") }
                             .buttonStyle(PATCOToolbarButtonStyle())
-                            .accessibilityLabel("Add Route")
-                            .help("Add Route")
+                            .accessibilityLabel("Add route")
+                            .help("Add route")
                             .disabled(stations.count < 2)
                         PATCOCloseButton(label: "Close saved routes") { dismiss() }
                     }.patcoFlatToolbar()
@@ -214,7 +241,7 @@ private struct SavedRoutesManager: View {
             #endif
         }
         .environment(\.colorScheme, .light)
-        .presentationBackground(Color.patcoWine)
+        .presentationBackground(Color.patcoHeader)
         .presentationDetents(dynamicTypeSize.isAccessibilitySize ? [.large] : [.medium, .large])
     }
 
@@ -232,32 +259,30 @@ private struct SavedRoutesManager: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(route.name)
-                    .font(.body.weight(.semibold))
+                    .patcoMenuTitle()
                     .fixedSize(horizontal: false, vertical: true)
                 Text("\(station(route.originId)?.name ?? "Unavailable station") to \(station(route.destinationId)?.name ?? "Unavailable station")")
-                    .font(.body)
-                    .foregroundStyle(.primary)
+                    .patcoMenuDescription()
                     .fixedSize(horizontal: false, vertical: true)
-                Text("Station time: \(route.drivingMinutes) min driving, \(route.walkingMinutes) min walking")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Text("Extra time at station: Car \(route.drivingMinutes) min · Walk \(route.walkingMinutes) min")
+                    .patcoMenuDescription()
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if !editMode.isEditing {
                 Image(systemName: "pencil")
-                    .font(.body)
+                    .font(.callout)
                     .foregroundStyle(Color.patcoWine)
                     .frame(width: 44, height: 44)
                     .accessibilityHidden(true)
             }
         }
-        .frame(minHeight: 44)
+        .frame(minHeight: 54)
         .contentShape(Rectangle())
     }
 }
 
-private struct SavedRouteEditor: View {
+struct SavedRouteEditor: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var route: SavedRoute
@@ -343,7 +368,7 @@ private struct SavedRouteEditor: View {
                     if let duplicateRoute {
                         HStack(alignment: .center, spacing: 12) {
                             Text("Already saved as \(duplicateRoute.name).")
-                                .font(.footnote)
+                                .patcoMenuDescription()
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -393,7 +418,7 @@ private struct SavedRouteEditor: View {
                     }
                 }
             }
-            .navigationTitle(isExisting ? "Edit route" : "Add Route")
+            .navigationTitle(isExisting ? "Edit route" : "Add route")
             .modifier(PATCOBrandedTabSurface())
             .tint(Color.patcoWine)
             .scrollContentBackground(.hidden)
@@ -422,7 +447,7 @@ private struct SavedRouteEditor: View {
             .onAppear { nameIsFocused = !isExisting }
         }
         .environment(\.colorScheme, .light)
-        .presentationBackground(Color.patcoWine)
+        .presentationBackground(Color.patcoHeader)
         .interactiveDismissDisabled(hasUnsavedChanges)
         .patcoDialog("Discard unsaved changes?", isPresented: $showsDiscardConfirmation,
                      confirm: "Discard changes", destructive: true, cancel: "Keep editing", action: { dismiss() })
@@ -497,10 +522,7 @@ private struct SavedRouteEditor: View {
                     Text(stationName)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
-                    Image(systemName: "chevron.down")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
+                    PATCOMenuIndicator(symbol: "chevron.down")
                 }
                 .foregroundStyle(.primary)
                 .padding(.horizontal, 10)
@@ -519,6 +541,7 @@ private struct SavedRouteEditor: View {
         let isFirstRoute = store.routes.isEmpty
         if store.save(id: route.id, name: name, originId: originId, destinationId: destinationId,
                       drivingMinutes: drivingMinutes, walkingMinutes: walkingMinutes) {
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
             if isFirstRoute, let savedRoute = store.savedRoute(originId: originId, destinationId: destinationId) {
                 route = savedRoute
                 name = savedRoute.name

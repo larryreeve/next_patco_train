@@ -14,29 +14,24 @@ struct TripFareSummary: View {
                 Text(
                     "Elevator status isn't verified in the app. Check PATCO before traveling."
                 )
-                .font(.caption)
-                .foregroundStyle(Color.patcoCharcoal.opacity(0.7))
+                    .patcoMenuDescription()
                 stationAccessibility(departure.origin, role: "Departure")
                 stationAccessibility(departure.destination, role: "Destination")
                 Link(destination: URL(string: "https://www.ridepatco.org/status/")!) {
                     Label("Check PATCO elevator status", systemImage: "arrow.up.right.square")
-                        .frame(minHeight: 44, alignment: .leading)
+                        .patcoMenuTitle()
+                        .frame(minHeight: 54, alignment: .leading)
                 }
                 .foregroundStyle(Color.patcoWine)
             }
-            .font(.subheadline)
+            .font(.callout)
             .foregroundStyle(Color.patcoCharcoal)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 4)
-            .padding(.bottom, 8)
         } label: {
             Text("Fares & accessibility")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Color.patcoCharcoal)
-                .frame(minHeight: 44)
         }
-        .tint(Color.patcoWine)
+        .disclosureGroupStyle(PATCODisclosureStyle())
         .accessibilityIdentifier("trip.fares")
     }
 
@@ -65,21 +60,18 @@ struct TripFareSummary: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(role)
-                    .font(.caption)
-                    .foregroundStyle(Color.patcoCharcoal.opacity(0.7))
+                    .patcoMenuDescription()
                 Text(station.name)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.callout.weight(.semibold))
                     .foregroundStyle(canOpen ? Color.patcoWine : Color.patcoCharcoal)
             }
             .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             if canOpen {
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .accessibilityHidden(true)
+                PATCOMenuIndicator(symbol: "chevron.right")
             }
         }
-        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
         .padding(.vertical, 4)
         .contentShape(Rectangle())
     }
