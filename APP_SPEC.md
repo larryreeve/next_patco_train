@@ -79,7 +79,11 @@ Release status:
 
 Current marketing version:
 
-- Current TestFlight upload: `1.6.0 (281)` on `version-1.6`, December 20, 2026. The app and widget use the same build number. Preserve the approved 1.5 baseline on `version-1.5` and `v1.5.0`.
+- `1.6.0 (281)` on the approved release branch `version-1.6`.
+
+Version 1.6 release:
+
+- Apple approved version 1.6 as reported by the app owner. The app and widget release baseline is `1.6.0 (281)`, uploaded December 20, 2026 and tagged `v1.6.0`. Approval does not confirm public App Store availability.
 - Build 281 shows recently scheduled departures as "<1 min ago" or "3 min ago". Active trips distinguish "Scheduled destination arrival" from the next stop and retain "Destination ETA" for estimates.
 - At accessibility text sizes, stack Car and Walk vertically without capping text size. Scale the departure timeline icons and spacing between Safety sections. Use the standard close control after feedback is sent, and secondary typography for version and schedule-check details.
 - Build 281 was uploaded without tests. Apple acknowledged processing; internal tester availability was not confirmed. GPS accuracy and Bluetooth confidence requirements are unchanged.
